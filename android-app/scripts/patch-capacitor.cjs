@@ -1,4 +1,4 @@
-// Capacitor 6 imports tar's removed default export; retain its runtime API with tar 7.
+// Capacitor 6 imports tar's removed default export; retain its runtime API with tar 8.
 const fs = require('fs');
 const path = require('path');
 const root = path.dirname(require.resolve('@capacitor/cli/package.json'));

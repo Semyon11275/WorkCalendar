@@ -11,14 +11,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Resolve and inspect patched Android build dependencies
-        working-directory: android-app
-        shell: pwsh
-        run: |
-          npm pkg set "overrides.tar=8.2.2" "overrides.glob=15.0.16"
-          npm update tar glob minimatch cross-spawn semver --package-lock-only --ignore-scripts
-          if ($LASTEXITCODE) { throw "Failed to update dependency lock" }
-          node -e "for (const n of ['package','package-lock']) console.log('resolved:'+n+':'+JSON.stringify(require('./'+n+'.json').overrides||{})); for(const [k,v] of Object.entries(require('./package-lock.json').packages)) console.log('locked:'+JSON.stringify([k,v]))"
       - run: python -m pip install Pillow==12.3.0 pywebview==6.2.1
       - run: python -c "import webview, clr_loader; assert callable(webview.create_window) and callable(webview.start)"
       - run: python -m unittest discover -s tests -t .

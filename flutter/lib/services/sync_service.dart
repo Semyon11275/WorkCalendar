@@ -58,7 +58,7 @@ try {
 } finally { $key.Dispose() }
 ''';
       final executable =
-          '${Platform.environment['SystemRoot']}' +
+          '${Platform.environment['SystemRoot']}'
           r'\System32\WindowsPowerShell\v1.0\powershell.exe';
       final password = agent.secret();
       final proc = await Process.run(
@@ -67,10 +67,11 @@ try {
         environment: {'WC_SESSION_PASS': password},
       ).timeout(const Duration(seconds: 30));
       final lines = const LineSplitter().convert(proc.stdout as String);
-      if (proc.exitCode != 0 || lines.length != 2)
+      if (proc.exitCode != 0 || lines.length != 2) {
         throw StateError(
           '无法创建本次同步证书，请检查 Windows PowerShell 和 .NET Framework 4.8',
         );
+      }
       pin = sha256.convert(base64Decode(lines.first)).toString();
       final identity = base64Decode(lines.last);
       final ctx = SecurityContext()
