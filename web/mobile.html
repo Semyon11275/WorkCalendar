@@ -12,6 +12,8 @@
   body { font-family: "Microsoft YaHei", "PingFang SC", "Segoe UI", system-ui, sans-serif; }
   .card { @apply bg-white dark:bg-slate-800/80 rounded-2xl border border-slate-200/70 dark:border-slate-700/70 shadow-[0_1px_3px_rgba(15,23,42,0.04)]; }
   .badge { @apply inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium whitespace-nowrap; }
+  /* 长类别名用省略号收尾，避免在 360px 窄屏把卡片撑出横向滚动 */
+  .badge-trunc { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
   .btn { @apply inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl text-sm font-medium cursor-pointer transition-all duration-200 select-none active:scale-[0.97]; }
   .btn-primary { @apply bg-gradient-to-r from-indigo-500 to-violet-500 text-white shadow-md shadow-indigo-500/25 active:brightness-110; }
   .btn-ghost { @apply bg-slate-100 text-slate-700 dark:bg-slate-700/60 dark:text-slate-200; }
@@ -256,7 +258,7 @@ function renderComps() {
       </span>
       <input id="searchBox" class="input !pl-10 !rounded-full" placeholder="搜比赛 / 主办方 / 备注…" value="${esc(S.filter.keyword)}" autocomplete="off">
     </div>
-    <div class="flex gap-2 mb-3 overflow-x-auto pb-1" style="scrollbar-width:none">
+    <div class="flex flex-wrap gap-2 mb-3">
       <span class="chip ${!cur.length && !S.filter.showAll ? 'chip-on' : 'chip-off'}" onclick="setStatusFilter([])">全部</span>
       <span class="chip ${S.filter.showAll && !cur.length ? 'chip-on' : 'chip-off'}" onclick="setStatusFilter('ALL')">👁 全览</span>
       ${chip('🔥 进行中', ['submitting', 'open', 'urgent', 'not_started'])}${chip('⏰ 已过期', ['past_suggested', 'overdue'])}${chip('✅ 已交', ['submitted', 'done'])}
@@ -280,7 +282,7 @@ function renderComps() {
         <div class="flex-1 min-w-0">
           <div class="font-medium text-[15px] leading-snug">${esc(c.name)}</div>
           <div class="flex items-center gap-1.5 mt-1.5 flex-wrap">
-            <span class="badge ${catColor(c.category)} !px-2 !py-0.5 !text-[10px]">${esc(c.category || '未分类')}</span>
+            <span class="badge badge-trunc ${catColor(c.category)} !px-2 !py-0.5 !text-[10px]" title="${esc(c.category || '未分类')}">${esc(c.category || '未分类')}</span>
             ${c.milestones?.length ? `<span class="muted truncate max-w-[140px]">⛳ ${esc(c.milestones[0].name)}</span>` : ''}
           </div>
           <div class="muted mt-1.5">临期线 <b class="text-slate-500 dark:text-slate-300">${fmtDate(c.suggested_deadline)}</b> · 官方 ${fmtDate(c.deadline)}</div>
@@ -470,7 +472,7 @@ function renderAwards() {
     <button class="btn btn-ghost !py-2 !px-2.5 text-xs" onclick="setAllAwardGroups(false)" title="折叠所有分组">⊟</button>
     <button class="btn btn-primary !py-2 !px-3.5 text-xs" onclick="openAwardForm()">＋ 添加</button>
   </div>
-  <div class="flex gap-2 mb-3 overflow-x-auto pb-1" style="scrollbar-width:none">
+  <div class="flex flex-wrap gap-2 mb-3">
     <span class="chip ${!lv && !S_AWARDS.filter.first ? 'chip-on' : 'chip-off'}" onclick="setAwardFilter('level','')">全部</span>
     ${['国家级', '省级', '市级', '校级', '国际级'].map(l => `<span class="chip ${lv === l ? 'chip-on' : 'chip-off'}" onclick="setAwardFilter('level','${l}')">${l}</span>`).join('')}
     <span class="chip ${S_AWARDS.filter.first ? 'chip-on' : 'chip-off'}" onclick="setAwardFilter('first', ${S_AWARDS.filter.first ? "''" : "'1'"})">✍️ 一作</span>
@@ -643,9 +645,9 @@ async function viewAwardDetail(id) {
   let a = S_AWARDS.list.find(x => x.id === id);
   if (!a) a = (await api('/api/awards/' + id)).award;
   $('awardDetailBody').innerHTML = `
-    <div class="h-24 bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500 relative px-5 pt-5 pb-4" style="padding-top:calc(20px + env(safe-area-inset-top,0px))">
+    <div class="min-h-24 bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500 relative px-5 pt-5 pb-4" style="padding-top:calc(20px + env(safe-area-inset-top,0px))">
       <button class="absolute right-4 w-9 h-9 rounded-full bg-white/20 text-white backdrop-blur flex items-center justify-center text-sm" style="top:calc(14px + env(safe-area-inset-top,0px))" onclick="closeAwardDetail()">✕</button>
-      <div class="text-white/80 text-xs mb-1">${levelBadge(a.level)} ${a.award_rank ? '· ' + esc(a.award_rank) : ''} ${a.is_first_author ? '· ✍️ 一作' : a.role ? '· ' + esc(a.role) : ''}</div>
+      <div class="text-white/80 text-xs mb-1 pr-10">${levelBadge(a.level)} ${a.award_rank ? '· ' + esc(a.award_rank) : ''} ${a.is_first_author ? '· ✍️ 一作' : a.role ? '· ' + esc(a.role) : ''}</div>
       <h2 class="text-lg font-bold text-white leading-snug pr-8">${esc(a.name)}</h2>
     </div>
     <div class="p-4 pb-28">
@@ -710,9 +712,9 @@ async function openDetail(id) {
   const fmt = c.format || {};
   const del = (c.deliverables || []).map(d => `<li class="flex gap-2 text-sm"><span class="text-indigo-400">▸</span><span>${esc(d)}</span></li>`).join('');
   $('detailBody').innerHTML = `
-    <div class="h-28 bg-gradient-to-r from-indigo-500 via-violet-500 to-purple-500 relative px-5 pt-5 pb-4" style="padding-top:calc(20px + env(safe-area-inset-top,0px))">
+    <div class="min-h-28 bg-gradient-to-r from-indigo-500 via-violet-500 to-purple-500 relative px-5 pt-5 pb-4" style="padding-top:calc(20px + env(safe-area-inset-top,0px))">
       <button class="absolute right-4 w-9 h-9 rounded-full bg-white/20 text-white backdrop-blur flex items-center justify-center text-sm" style="top:calc(14px + env(safe-area-inset-top,0px))" onclick="closeDetail()">✕</button>
-      <div class="text-white/80 text-xs mb-1">${esc(c.category || '未分类')}${c.organizer ? ' · ' + esc(c.organizer) : ''}</div>
+      <div class="text-white/80 text-xs mb-1 pr-10">${esc(c.category || '未分类')}${c.organizer ? ' · ' + esc(c.organizer) : ''}</div>
       <h2 class="text-lg font-bold text-white leading-snug pr-8">${esc(c.name)}</h2>
       <div class="flex gap-2 mt-2">${statusBadge(c)} ${countdownBadge(c)}</div>
     </div>
@@ -1242,7 +1244,8 @@ setTimeout(() => { if(IS_LOCAL) mobileUpdate('check'); },5000);
   try { S.importHistory = JSON.parse(localStorage.getItem('wc_import_history') || '[]') || []; } catch (e) { S.importHistory = []; }
   try { S.ai.messages = JSON.parse(localStorage.getItem('wc_ai_chat') || '[]') || []; } catch (e) {}
   await refresh();
-  refreshAwards().catch(() => {});
+  /* 获奖数据异步单独拉取，拉完补一次重渲染；否则直接以 #awards 打开会停在空态 */
+  refreshAwards().then(renderAwards).catch(() => {});
   go(VIEWS.includes(initialView) ? initialView : 'home');
   setInterval(() => { refresh().catch(() => {}); refreshAwards().catch(() => {}); }, 60000);
   /* 安卓返回手势/返回键：由 @capacitor/app 插件接管——全屏页打开时先关页，主界面再退出 */

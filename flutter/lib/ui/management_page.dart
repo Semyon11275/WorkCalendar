@@ -1,4 +1,9 @@
 import 'dart:convert';
+import 'dart:io';
+
+import 'package:file_selector/file_selector.dart';
+
+import '../services/attachments.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -33,13 +38,94 @@ class _ManagementPageState extends ConsumerState<ManagementPage> {
   final _input = TextEditingController();
   final List<Map<String, dynamic>> _history = [];
   late AiSession _ai;
-  bool _busy = false;
+  bool _busy = false, _web = false, _remember = false;
+  Map<String, dynamic>? _attachment;
+  String _fileName = '';
+  File get _chat =>
+      File('${ref.read(repositoryProvider).dataDir}/ai-history.json');
+  Future<void> _persist() async {
+    if (!mounted) return;
+    final f = _chat;
+    if (!_remember || _history.isEmpty) {
+      if (await f.exists()) await f.delete();
+      return;
+    }
+    final tmp = File('${f.path}.tmp');
+    await tmp.writeAsString(
+      jsonEncode(_history.reversed.take(40).toList().reversed.toList()),
+      flush: true,
+    );
+    await tmp.rename(f.path);
+  }
+
+  Future<void> _pick() async {
+    try {
+      final f = await openFile(
+        acceptedTypeGroups: [
+          const XTypeGroup(
+            label: '表格、文档或图片',
+            extensions: [
+              'png',
+              'jpg',
+              'jpeg',
+              'webp',
+              'xlsx',
+              'xls',
+              'docx',
+              'pdf',
+              'csv',
+              'tsv',
+              'json',
+              'md',
+              'txt',
+            ],
+          ),
+        ],
+      );
+      if (f == null) return;
+      if (await f.length() > 8 * 1024 * 1024) {
+        throw FormatException('单文件最大 8 MiB');
+      }
+      final part = attachment(f.name, await f.readAsBytes());
+      if (mounted) {
+        setState(() {
+          _attachment = part;
+          _fileName = f.name;
+        });
+      }
+    } catch (e) {
+      if (mounted) showSnack(context, '读取失败 $e', error: true);
+    }
+  }
+
+  void _preset(String url, String model) {
+    _url.text = url;
+    _model.text = model;
+    _key.clear();
+    setState(() {
+      _history.clear();
+      _attachment = null;
+      _web = false;
+    });
+  }
+
   String _status = '';
   @override
   void initState() {
     super.initState();
     _ai = AiSession(ref.read(agentServiceProvider));
     final config = readAppSettings(ref.read(repositoryProvider));
+    _remember = config['remember_chat'] == true;
+    if (_remember && _chat.existsSync()) {
+      try {
+        _history.addAll(
+          (jsonDecode(_chat.readAsStringSync()) as List)
+              .cast<Map<String, dynamic>>(),
+        );
+      } catch (_) {
+        _status = '历史记录读取失败';
+      }
+    }
     _url.text = '${config['ai_endpoint'] ?? _url.text}';
     _model.text = '${config['ai_model'] ?? _model.text}';
   }
@@ -61,10 +147,24 @@ class _ManagementPageState extends ConsumerState<ManagementPage> {
       return;
     }
     final text = _input.text.trim();
+    final part = _attachment;
+    final selected = _fileName;
+    if (part != null || _web) {
+      final accepted = await confirmDialog(
+        context,
+        '确认发送给 ${Uri.tryParse(_url.text)?.host ?? "模型服务"}',
+        '${part == null ? "" : "本次将发送附件 $selected。"}${_web ? "联网检索可能将问题发送给搜索服务。" : ""}请确认内容可分享。',
+      );
+      if (!mounted || accepted != true) return;
+    }
     _input.clear();
+    _attachment = null;
     setState(() {
       _busy = true;
-      _history.add({'role': 'user', 'content': text});
+      _history.add({
+        'role': 'user',
+        'content': part == null ? text : '$text\n[附件 $selected]',
+      });
     });
     try {
       await writeAppSetting(
@@ -81,7 +181,19 @@ class _ManagementPageState extends ConsumerState<ManagementPage> {
         endpoint: Uri.parse(_url.text.trim()),
         key: _key.text.trim(),
         model: _model.text.trim(),
-        messages: List.of(_history),
+        webSearch: _web,
+        messages: [
+          ..._history.take(_history.length - 1),
+          {
+            'role': 'user',
+            'content': part == null
+                ? text
+                : [
+                    {'type': 'text', 'text': text},
+                    part,
+                  ],
+          },
+        ],
         status: (s) {
           if (mounted) setState(() => _status = s);
         },
@@ -116,6 +228,7 @@ class _ManagementPageState extends ConsumerState<ManagementPage> {
       );
       if (mounted) {
         setState(() => _history.add({'role': 'assistant', 'content': answer}));
+        await _persist();
       }
     } catch (e) {
       if (mounted) {
@@ -209,6 +322,39 @@ class _ManagementPageState extends ConsumerState<ManagementPage> {
             '兼容旧版的 OpenAI 格式服务；查询结果会发送给你指定的 AI 服务。每次写入在本机单独确认。密钥仅在本页内存中保留，不写入归档。',
           ),
           const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            children: [
+              ActionChip(
+                label: const Text('DeepSeek'),
+                onPressed: _busy
+                    ? null
+                    : () => _preset(
+                        'https://api.deepseek.com/chat/completions',
+                        'deepseek-chat',
+                      ),
+              ),
+              ActionChip(
+                label: const Text('OpenAI'),
+                onPressed: _busy
+                    ? null
+                    : () => _preset(
+                        'https://api.openai.com/v1/chat/completions',
+                        'gpt-4o',
+                      ),
+              ),
+              ActionChip(
+                label: const Text('通义千问'),
+                onPressed: _busy
+                    ? null
+                    : () => _preset(
+                        'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions',
+                        'qwen-plus',
+                      ),
+              ),
+            ],
+          ),
+          const Text('切换预设会清空当前对话和密钥。可手动填写兼容的模型名与地址。'),
           TextField(
             controller: _url,
             enabled: !_busy,
@@ -230,6 +376,28 @@ class _ManagementPageState extends ConsumerState<ManagementPage> {
             decoration: const InputDecoration(labelText: 'API 密钥（本次会话）'),
           ),
           const SizedBox(height: 16),
+          SwitchListTile(
+            value: _remember,
+            onChanged: _busy
+                ? null
+                : (v) async {
+                    setState(() => _remember = v);
+                    await writeAppSetting(
+                      ref.read(repositoryProvider),
+                      'remember_chat',
+                      v,
+                    );
+                    await _persist();
+                  },
+            title: const Text('本机保留最近 40 条对话'),
+            subtitle: const Text('明文保存，不含附件原文与密钥。关闭会清除历史。'),
+          ),
+          SwitchListTile(
+            value: _web,
+            onChanged: _busy ? null : (v) => setState(() => _web = v),
+            title: const Text('联网检索'),
+            subtitle: const Text('需要支持 web_search_options 的模型。开启后禁用本地工具。'),
+          ),
           for (final message in _history)
             Card(
               child: Padding(
@@ -251,6 +419,19 @@ class _ManagementPageState extends ConsumerState<ManagementPage> {
           Wrap(
             spacing: 12,
             children: [
+              OutlinedButton.icon(
+                onPressed: _busy ? null : _pick,
+                icon: const Icon(Icons.attach_file),
+                label: Text(
+                  _attachment == null ? '添加图片、文档或表格' : _fileName,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (_attachment != null)
+                IconButton(
+                  onPressed: () => setState(() => _attachment = null),
+                  icon: const Icon(Icons.close),
+                ),
               FilledButton(
                 onPressed: _busy ? null : _send,
                 child: const Text('发送'),
@@ -261,7 +442,12 @@ class _ManagementPageState extends ConsumerState<ManagementPage> {
                   child: const Text('取消请求'),
                 ),
               TextButton(
-                onPressed: _busy ? null : () => setState(_history.clear),
+                onPressed: _busy
+                    ? null
+                    : () async {
+                        setState(_history.clear);
+                        await _persist();
+                      },
                 child: const Text('清空对话'),
               ),
             ],

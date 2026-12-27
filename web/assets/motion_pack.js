@@ -56,6 +56,14 @@
       /* 旧页快照：放在 mainArea 内（同一层叠上下文），避免盖住侧栏 */
       var rect = prev.getBoundingClientRect(), hostRect = host.getBoundingClientRect();
       var snapshot = prev.cloneNode(true);
+      var originals = prev.querySelectorAll('canvas');
+      snapshot.querySelectorAll('canvas').forEach(function (copy, i) {
+        var original = originals[i];
+        if (original && original.width && original.height) {
+          var ctx = copy.getContext('2d');
+          if (ctx) ctx.drawImage(original, 0, 0);
+        }
+      });
       snapshot.removeAttribute('id');
       snapshot.querySelectorAll('[id]').forEach(function (n) { n.removeAttribute('id'); });
       snapshot.classList.remove('hidden', 'anim-in');
@@ -87,14 +95,17 @@
         [{ transform: 'none' }, { transform: 'translate(' + (10 * direction) + 'px,-4px)' }],
         { duration: 420, easing: 'cubic-bezier(.18,.72,.18,1)' });
       activeAnims = [incoming, outgoing];
-      incoming.finished.catch(function () {}).then(function () {
+      var cleaned = false;
+      var cleanup = function () {
+        if (cleaned) return; cleaned = true;
         snapshot.remove();
-        /* 只有仍是当前动画时才摘层级，被中断的新一轮切换不受影响 */
         if (activeAnims[0] === incoming) {
           target.classList.remove('wc-view-incoming');
           activeTarget = null;
         }
-      });
+      };
+      incoming.finished.catch(function () {}).then(cleanup);
+      setTimeout(cleanup, 650);
       outgoing.finished.catch(function () {});
     };
     wrapped.__wcWrapped = true;

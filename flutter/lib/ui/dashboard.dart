@@ -5,6 +5,7 @@ library;
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'timeline_page.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../data/repository.dart';
@@ -100,6 +101,7 @@ class DashboardPage extends ConsumerWidget {
         (stats.byStatus['done'] ?? 0) -
         (stats.byStatus['abandoned'] ?? 0);
     return AppBar(
+      actions:[if(MediaQuery.sizeOf(context).width<600)IconButton(tooltip:'时间线',icon:const Icon(Icons.view_timeline_outlined),onPressed:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>const TimelinePage())))],
       title: Row(
         children: [
           const Text('总览'),
@@ -133,13 +135,12 @@ class DashboardPage extends ConsumerWidget {
         margin: EdgeInsets.zero,
         child: ListTile(
           leading: Icon(Icons.check_circle_outline, color: scheme.primary),
-          title: const Text('暂无临期事项'),
-          subtitle: const Text('所有进行中的比赛临期线都在未来'),
+          title: const Text('暂无待截止的比赛'),
+          subtitle: const Text('没有即将截止的安排'),
         ),
       );
     }
     final c = hero.comp;
-    final sug = c.effectiveSuggested();
     return Container(
       padding: const EdgeInsets.all(22),
       decoration: BoxDecoration(
@@ -156,14 +157,12 @@ class DashboardPage extends ConsumerWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          Wrap(alignment:WrapAlignment.spaceBetween, crossAxisAlignment:WrapCrossAlignment.center,spacing:12,runSpacing:6,
             children: [
               Text(
                 '最优先事项 / PRIORITY',
                 style: DesignTokens.mono(12, color: onPlateMut),
               ),
-              const Spacer(),
               Container(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 10,
@@ -199,30 +198,13 @@ class DashboardPage extends ConsumerWidget {
             style: TextStyle(fontSize: 12, color: onPlateMut),
           ),
           const SizedBox(height: 16),
-          // Wrap 而非 Row：窄屏（390）下双日期自动换行，不溢出
-          Wrap(
-            spacing: 28,
-            runSpacing: 12,
-            children: [
-              _bigDate(
-                onPlate,
-                onPlateMut,
-                '临期线 · 内部',
-                dateIso(sug) ?? '—',
-                sug,
-              ),
               _bigDate(
                 onPlate,
                 onPlateMut,
                 '官方截止',
                 dateIso(c.deadline) ?? '—',
                 c.deadline,
-                note: c.suggestedDeadline == null
-                    ? '缓冲 ${c.deadlineBufferDays ?? defaultBufferDays} 天'
-                    : null,
               ),
-            ],
-          ),
           const SizedBox(height: 18),
           FilledButton.icon(
             style: FilledButton.styleFrom(
@@ -269,7 +251,7 @@ class DashboardPage extends ConsumerWidget {
   }
 
   // -------------------------------------------------------------------
-  // 近期安排：按临期线日期分组
+  // 近期安排：按官方截止日期分组
   // -------------------------------------------------------------------
 
   Widget _upcomingSection(
@@ -281,7 +263,7 @@ class DashboardPage extends ConsumerWidget {
     final groups = <String, List<UpcomingItem>>{};
     for (final u in upcoming.take(12)) {
       groups
-          .putIfAbsent(dateIso(u.comp.effectiveSuggested()) ?? '—', () => [])
+          .putIfAbsent(dateIso(u.comp.deadline) ?? '—', () => [])
           .add(u);
     }
     return Column(
@@ -309,7 +291,7 @@ class DashboardPage extends ConsumerWidget {
             margin: EdgeInsets.zero,
             child: ListTile(
               leading: Icon(Icons.check_circle_outline, color: scheme.primary),
-              title: const Text('暂无临期事项'),
+              title: const Text('暂无待截止的比赛'),
             ),
           )
         else
@@ -480,7 +462,7 @@ class DashboardPage extends ConsumerWidget {
               '${stats.byStatus['submitting'] ?? 0}',
               color: scheme.primary,
             ),
-            row('临期 · 7 天内', '${stats.dueIn7}', color: scheme.tertiary),
+            row('7 天内截止', '${stats.dueIn7}', color: scheme.tertiary),
             row('本月归档', '$archivedThisMonth', color: scheme.secondary),
           ],
         ),

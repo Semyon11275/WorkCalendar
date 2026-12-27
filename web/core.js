@@ -40,8 +40,8 @@ function dedupKey(name, deadline) {
 /* 纯 JS SHA-1（id 与 Python hashlib.sha1 前 8 位一致，保证同步合并按 id 匹配） */
 function sha1Hex(str) {
   const bytes = new TextEncoder().encode(str);
-  let h = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476];
-  const msg = new Uint8Array(bytes.length + 1 + 8 + 64 - ((bytes.length + 9) % 64));
+  let h = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0];
+  const msg = new Uint8Array(Math.ceil((bytes.length + 9) / 64) * 64);
   msg.set(bytes);
   msg[bytes.length] = 0x80;
   new DataView(msg.buffer).setUint32(msg.length - 4, bytes.length * 8, false);
@@ -152,6 +152,13 @@ function computeStats(comps, today) {
 const LOC = {
   comps: [], awards: [], ready: false,
   async init() {
+    if (this.ready) return;
+    if (!this.loading) {
+      this.loading = this.loadFiles().finally(() => { this.loading = null; });
+    }
+    return this.loading;
+  },
+  async loadFiles() {
     if (!window.Capacitor?.Plugins?.Filesystem) return;
     const fs = window.Capacitor.Plugins.Filesystem;
     const ensure = async (path, dir) => {
@@ -210,7 +217,7 @@ const LOC = {
       await fs.rename({ from: path + '.tmp', to: path, directory: DIR_DATA, toDirectory: DIR_DATA });
     };
     const pending = this.writeQueue.then(task);
-    this.writeQueue = pending.catch(() => {});
+    this.writeQueue = pending.catch(() => { this.ready = false; });
     return pending;
   },
   async saveComps() { return this.atomicSave('competitions', this.comps); },
@@ -266,6 +273,7 @@ async function apiLocal(method, pathname, qs, body) {
       if (idx < 0) return err(404, '记录不存在');
       const merged = { ...LOC.comps[idx], ...Object.fromEntries(Object.entries(body || {}).filter(([, v]) => v !== null && v !== undefined)), id };
       merged.created_at = LOC.comps[idx].created_at;
+      delete merged.force_update;
       const saved = parseComp(merged);
       LOC.comps[idx] = saved;
       await LOC.saveComps(); await LOC.backup('competitions');
@@ -332,6 +340,7 @@ async function apiLocal(method, pathname, qs, body) {
       for (const raw of awardsIn) {
         try {
           const a = parseAward(raw);
+        delete a.force_update;
           if (aById.has(a.id)) rep.awards.updated++; else rep.awards.added++;
           aById.set(a.id, a);
         } catch (e) { rep.awards.skipped++; }
@@ -370,8 +379,9 @@ async function apiLocal(method, pathname, qs, body) {
       if (!raw || typeof raw !== 'object') { report.errors.push({ name: String(raw).slice(0, 30), reason: '记录不是对象' }); continue; }
       try {
         const a = parseAward(raw);
+        delete a.force_update;
         const dup = existing.get(a.id);
-        if (dup && !raw.force_update) { report.skipped++; continue; }
+        if (dup && raw.force_update !== true) { report.skipped++; continue; }
         if (dup) {
           a.id = dup.id; a.created_at = dup.created_at;
           report.updated++;
@@ -549,7 +559,8 @@ function importRecordsLocal(records) {
     try { comp = parseComp(raw); } catch (e) { report.errors.push({ name: String(raw.name || '?'), reason: e.message }); continue; }
     const key = dedupKey(comp.name, comp.deadline);
     const dup = index.get(key);
-    const force = Boolean(raw.force_update);
+    const force = raw.force_update === true;
+    delete comp.force_update;
     if (dup && !force) { report.skipped++; continue; }
     if (dup && force) {
       const merged = { ...dup };
@@ -559,6 +570,7 @@ function importRecordsLocal(records) {
       }
       if (dup.status_override) merged.status_override = dup.status_override;
       merged.id = dup.id; merged.created_at = dup.created_at; merged.updated_at = now;
+      delete merged.force_update;
       const saved = parseComp(merged);
       index.set(key, saved);
       report.updated++;
@@ -640,14 +652,8 @@ function fmtSyncReport(rep, isPull) {
   if (!rep) return '';
   const parts = [];
   const c = rep.competitions || {}, a = rep.awards || {};
-  if (isPull) {
-    parts.push(`比赛：新增 ${c.added || 0} · 更新 ${c.updated || 0}${c.skipped ? ` · 跳过 ${c.skipped}` : ''}`);
-    parts.push(`获奖：新增 ${a.added || 0} · 更新 ${a.updated || 0}${a.skipped ? ` · 跳过 ${a.skipped}` : ''}`);
-  } else {
-    const pc = rep.competitions || rep.updated ? rep : {};
-    parts.push(`比赛：新增 ${c.added || 0} · 更新 ${c.updated || 0}${c.skipped ? ` · 跳过 ${c.skipped}` : ''}`);
-    parts.push(`获奖：新增 ${a.added || 0} · 更新 ${a.updated || 0}${a.skipped ? ` · 跳过 ${a.skipped}` : ''}`);
-  }
+  parts.push(`比赛：新增 ${c.added || 0} · 更新 ${c.updated || 0}${c.skipped ? ` · 跳过 ${c.skipped}` : ''}`);
+  parts.push(`获奖：新增 ${a.added || 0} · 更新 ${a.updated || 0}${a.skipped ? ` · 跳过 ${a.skipped}` : ''}`);
   return parts.join('　');
 }
 function syncAddr() {
@@ -719,7 +725,7 @@ async function syncCertificates(base, awards) {
   if (downloaded || have || failed) {
     let msg = `凭证同步：新下载 ${downloaded} · 已有 ${have}` + (failed ? ` · 失败 ${failed}` : '');
     if (oldServer) msg += '（电脑版需更新到 0.5.0+ 才支持附件同步）';
-    else if (failed) msg += '（失败项多为电脑上已删除的文件）';
+    else if (failed) msg += '（请检查网络、配对状态及电脑上的原件）';
     toast(msg, failed ? 'warn' : 'ok');
   }
   return { failed };
@@ -954,12 +960,39 @@ function safeUrl(u) {
 }
 
 /* ================= ECharts 实例管理（防泄漏 + resize） ================= */
+/* 首屏渲染时 Tailwind CDN 的样式可能还没生成完，容器量到的还是整页宽度；
+   若此时 echarts.init，画布会固定在这个宽度上，卡片变窄后图表就会溢出卡片、
+   盖住相邻图表。这里用 ResizeObserver 跟随容器尺寸纠正。 */
+let _chartRO = null;
+function _watchChartSize(el) {
+  if (typeof ResizeObserver === 'undefined' || !el) return;
+  if (!_chartRO) {
+    _chartRO = new ResizeObserver(entries => {
+      for (const en of entries) {
+        const inst = S.charts[en.target.id];
+        const w = en.target.clientWidth, h = en.target.clientHeight;
+        if (!inst || !w || !h) continue;
+        if (inst.isDisposed && inst.isDisposed()) continue;
+        if (inst.getWidth() !== w || inst.getHeight() !== h) inst.resize();
+      }
+    });
+  }
+  _chartRO.observe(el);
+}
 function getChart(id) {
-  if (S.charts[id]) { S.charts[id].dispose(); }
-  S.charts[id] = echarts.init(document.getElementById(id));
+  if (S.charts[id]) { S.charts[id].dispose(); S.charts[id] = null; }
+  const el = document.getElementById(id);
+  if (!el || !window.echarts) return null;
+  S.charts[id] = echarts.init(el);
+  _watchChartSize(el);
+  requestAnimationFrame(() => {
+    const inst = S.charts[id];
+    if (!inst || (inst.isDisposed && inst.isDisposed()) || !el.clientWidth) return;
+    if (inst.getWidth() !== el.clientWidth || inst.getHeight() !== el.clientHeight) inst.resize();
+  });
   return S.charts[id];
 }
-window.addEventListener('resize', () => { for (const id in S.charts) S.charts[id].resize(); });
+window.addEventListener('resize', () => { for (const id in S.charts) if (S.charts[id]) S.charts[id].resize(); });
 
 /* ================= API ================= */
 let wcAuthPromise;
@@ -995,7 +1028,7 @@ async function api(path, opts = {}) {
     method: opts.method || 'GET',
     headers: { 'Content-Type': 'application/json', 'X-API-Token': await desktopToken() },
     credentials: 'same-origin',
-    signal: AbortSignal.timeout(30000),
+    signal: AbortSignal.timeout(/^\/api\/ai(?:_|\/|$)/.test(path) ? 210000 : 30000),
     body: opts.body ? JSON.stringify(opts.body) : undefined,
   });
   const data = await res.json();
@@ -1030,12 +1063,14 @@ async function download(name, content) {
     toast('已导出：' + r.path);
     const bi = $('backupInfo'); if (bi) bi.textContent = '最近导出：' + r.path;
     return;
-  } catch (e) { /* 旧版 exe 无 /api/export → 浏览器下载兜底 */ }
+  } catch (e) {
+    toast('服务端导出失败，尝试浏览器下载：' + (e.message || e), 'err');
+  }
   const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = name; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 3000);
-  toast('已导出：' + name);
+  toast('已请求下载，请检查下载目录：' + name);
 }
 
 /* ================= 一键导出全部数据 ================= */

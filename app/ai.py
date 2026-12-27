@@ -287,9 +287,13 @@ def _call_provider(cfg: dict, messages: list, tools: list | None, timeout: int =
                     404: "接口地址不对：检查 base_url（通常以 /v1 或 /api/paas/v4 结尾）",
                     429: "调用频率超限或额度不足，请稍后再试"}.get(e.code)
             raise RuntimeError(f"接口返回 {e.code}：{detail or e.reason}"
-                               + (f"（{hint}）" if hint and detail else "")) from None
+                               + (f"（{hint}）" if hint else "")) from None
         except (urllib.error.URLError, TimeoutError, OSError) as e:
             reason = str(getattr(e, 'reason', '') or e)
+            if "CERTIFICATE_VERIFY_FAILED" in reason or "ssl" in reason.lower():
+                raise RuntimeError("安全连接失败，请检查接口证书、代理设置和系统时间") from None
+            if any(code in reason for code in ("10054", "10053", "10051", "10065", "11001", "Connection reset")):
+                raise RuntimeError("网络中断或无法解析接口地址，请检查网络和代理设置") from None
             if ("getaddrinfo" in reason or "refused" in reason.lower()
                     or "10061" in reason or "10049" in reason):
                 raise RuntimeError("连不上接口地址，请检查 base_url 是否正确、对方服务是否在线") from None
@@ -508,9 +512,6 @@ class ToolBox:
                 or _re.match(r"^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|0\.|\[)", host)
                 or host == "0.0.0.0"):
             return {"error": "禁止访问内网/本机地址"}
-        req = urllib.request.Request(url, headers={
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) WorkCalendar/0.2",
-            "Accept-Language": "zh-CN,zh;q=0.9"})
         try:
             raw = _fetch_url_raw(url, timeout=15)
             html = raw

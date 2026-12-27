@@ -273,7 +273,6 @@ class _CompetitionsListPageState extends ConsumerState<CompetitionsListPage> {
                 children: [
                   Expanded(flex: 5, child: Text('名称', style: headerStyle)),
                   SizedBox(width: 72, child: Text('类别', style: headerStyle)),
-                  SizedBox(width: 90, child: Text('临期线', style: headerStyle)),
                   SizedBox(width: 90, child: Text('官方截止', style: headerStyle)),
                   SizedBox(width: 76, child: Text('状态', style: headerStyle)),
                 ],
@@ -318,8 +317,6 @@ class _CompetitionsListPageState extends ConsumerState<CompetitionsListPage> {
   Widget _tableRow(BuildContext context, Competition c, bool selected) {
     final scheme = Theme.of(context).colorScheme;
     final status = c.status();
-    final cd = c.countdown();
-    final suggestedColor = AppTheme.countdownColor(cd, scheme);
     return InkWell(
       onTap: () => setState(() => _selectedId = c.id),
       child: AnimatedContainer(
@@ -378,13 +375,6 @@ class _CompetitionsListPageState extends ConsumerState<CompetitionsListPage> {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
-              ),
-            ),
-            SizedBox(
-              width: 90,
-              child: Text(
-                dateIso(c.effectiveSuggested()) ?? '—',
-                style: DesignTokens.mono(12.5, color: suggestedColor),
               ),
             ),
             SizedBox(
@@ -485,7 +475,11 @@ class _CompetitionsListPageState extends ConsumerState<CompetitionsListPage> {
                   ),
                   const SizedBox(width: 6),
                   Text(
-                    '${statusLabels[status] ?? status} · 剩余 ${c.countdown().abs()} 天',
+                    '${statusLabels[status] ?? status} · ${c.countdown() < 0
+                        ? '已过 ${-c.countdown()} 天'
+                        : c.countdown() == 0
+                        ? '今天截止'
+                        : '剩 ${c.countdown()} 天'}',
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
@@ -513,38 +507,32 @@ class _CompetitionsListPageState extends ConsumerState<CompetitionsListPage> {
               style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
             ),
             const Divider(height: 28),
-            _panelRow(
-              '临期线 · 内部',
-              dateIso(c.effectiveSuggested()) ?? '—',
-              color: AppTheme.countdownColor(c.countdown(), scheme),
-              scheme: scheme,
-            ),
             _panelRow('官方截止', dateIso(c.deadline) ?? '—', scheme: scheme),
-          const SizedBox(height: 12),
-          Text(
-            '快捷标记',
-            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-          ),
-          const SizedBox(height: 6),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              for (final ov in validOverrides)
-                FilterChip(
-                  label: Text(
-                    statusLabels[ov] ?? ov,
-                    style: const TextStyle(fontSize: 11.5),
+            const SizedBox(height: 12),
+            Text(
+              '快捷标记',
+              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final ov in validOverrides)
+                  FilterChip(
+                    label: Text(
+                      statusLabels[ov] ?? ov,
+                      style: const TextStyle(fontSize: 11.5),
+                    ),
+                    selected: c.statusOverride == ov,
+                    showCheckmark: false,
+                    visualDensity: VisualDensity.compact,
+                    onSelected: (v) => ref
+                        .read(libraryProvider.notifier)
+                        .markStatus(c.id, v ? ov : null),
                   ),
-                  selected: c.statusOverride == ov,
-                  showCheckmark: false,
-                  visualDensity: VisualDensity.compact,
-                  onSelected: (v) => ref
-                      .read(libraryProvider.notifier)
-                      .markStatus(c.id, v ? ov : null),
-                ),
-            ],
-          ),
+              ],
+            ),
             if (c.signupStart != null || c.signupEnd != null) ...[
               const SizedBox(height: 14),
               Text(
@@ -734,42 +722,18 @@ class _CompetitionsListPageState extends ConsumerState<CompetitionsListPage> {
                     ),
                   ),
                   const SizedBox(height: 7),
-                  Row(
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 4,
                     children: [
-                      Flexible(
-                        child: Text(
-                          '临期 ${dateIso(c.effectiveSuggested()) ?? '—'}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: DesignTokens.mono(
-                            11.5,
-                            color: AppTheme.countdownColor(c.countdown(), scheme),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Flexible(
-                        child: Text(
-                          '官方 ${dateIso(c.deadline) ?? '—'}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: DesignTokens.mono(
-                            11.5,
-                            color: scheme.onSurfaceVariant,
-                            weight: FontWeight.w400,
-                          ),
-                        ),
-                      ),
-                      const Spacer(),
                       Text(
-                        c.countdown() < 0
-                            ? '已过 ${-c.countdown()} 天'
-                            : '${c.countdown()} 天',
+                        '官方截止 ${dateIso(c.deadline)}',
                         style: DesignTokens.mono(
                           12,
-                          color: AppTheme.countdownColor(c.countdown(), scheme),
+                          color: scheme.onSurfaceVariant,
                         ),
                       ),
+                      CountdownBadge(comp: c),
                     ],
                   ),
                 ],
@@ -787,8 +751,6 @@ class _CompetitionsListPageState extends ConsumerState<CompetitionsListPage> {
 
   String _sortLabel(CompSort s) {
     switch (s) {
-      case CompSort.suggested:
-        return '临期线';
       case CompSort.deadline:
         return '官方截止';
       case CompSort.updatedDesc:
@@ -858,7 +820,6 @@ class _CompetitionsListPageState extends ConsumerState<CompetitionsListPage> {
       'not_started',
       'open',
       'urgent',
-      'past_suggested',
       'overdue',
       'submitted',
       'done',
@@ -953,7 +914,6 @@ class _CompetitionsListPageState extends ConsumerState<CompetitionsListPage> {
                     'not_started',
                     'open',
                     'urgent',
-                    'past_suggested',
                     'overdue',
                     'submitted',
                     'done',

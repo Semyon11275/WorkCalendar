@@ -89,7 +89,6 @@ class CompetitionDetailPage extends ConsumerWidget {
                   children: [
                     StatusBadge(comp: comp),
                     CountdownBadge(comp: comp),
-                    CountdownBadge(comp: comp, official: true),
                   ],
                 ),
               ],
@@ -107,13 +106,6 @@ class CompetitionDetailPage extends ConsumerWidget {
                 child: Column(
                   children: [
                     _row('官方截止', dateIso(comp.deadline) ?? '—', emphasis: true),
-                    _row(
-                      '临期线',
-                      dateIso(comp.effectiveSuggested()) ?? '—',
-                      note: comp.suggestedDeadline == null
-                          ? '按默认缓冲 ${comp.deadlineBufferDays ?? defaultBufferDays} 天自动计算'
-                          : null,
-                    ),
                     if (comp.signupStart != null || comp.signupEnd != null)
                       _row(
                         '报名区间',

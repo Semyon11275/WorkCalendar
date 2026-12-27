@@ -48,10 +48,6 @@ class LegacyTokens {
   static const urgentD = Color(0xFF4C1D33); // rose-900/40 近似
   static const urgentTextL = Color(0xFFBE123C); // rose-700
   static const urgentTextD = Color(0xFFFDA4AF); // rose-300
-  static const pastSuggL = Color(0xFFFEF3C7); // amber-100
-  static const pastSuggD = Color(0xFF453011);
-  static const pastSuggTextL = Color(0xFFB45309); // amber-700
-  static const pastSuggTextD = Color(0xFFFCD34D); // amber-300
   static const overdueL = Color(0xFFE2E8F0); // slate-200
   static const overdueD = Color(0xFF334155); // slate-700
   static const overdueTextL = Color(0xFF64748B); // slate-500
@@ -113,7 +109,7 @@ class LegacyTokens {
   static const drawerAwardGrad = [Color(0xFFF59E0B), Color(0xFFF97316), Color(0xFFF43F5E)]; // amber→orange→rose
 
   // 数字/等宽回退（wenku8.css: Segoe UI 优先）
-  static const monoFallback = ['Segoe UI', 'Microsoft YaHei'];
+  static const monoFallback = ['Segoe UI','Roboto','SourceHanSerifCN','Microsoft YaHei'];
 
   // —— 动效（motion_pack.js）——
   static const revealMs = 420; // 视图切换 cubic-bezier(.18,.72,.18,1)

@@ -38,7 +38,7 @@
      dragstart preventDefault。这里在捕获阶段截断传播，使其监听不再触发，
      原生拖拽（拖图到聊天窗口/资源管理器）恢复；不影响默认行为本身。 */
   document.addEventListener('dragstart', function (e) {
-    e.stopPropagation();
+    if (e.target && /^(IMG|A)$/.test(e.target.tagName) && !e.target.hasAttribute('draggable')) e.stopPropagation();
   }, true);
 
   function ensureStyle() {
@@ -86,7 +86,7 @@
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(t)
         .then(function () { toastWrap('已复制'); })
-        .catch(function () { legacyCopyText(t); });
+        .catch(function () { window.prompt('自动复制失败，请手动复制以下文字', t); });
     } else {
       legacyCopyText(t);
     }
@@ -289,11 +289,18 @@
     for (var n = target; n && n !== document.body; n = n.parentElement) {
       if (isEditable(n)) { ae = n; break; }
     }
-    if (ae && ae.value) {
+    var inputText = ae && (ae.isContentEditable ? ae.innerText : ae.value);
+    if (inputText && ae.type !== 'password') {
       if (items.length) items.push('sep');
-      var pv = String(ae.value).slice(0, 16);
-      items.push({ icon: '📋', label: '复制输入内容', sub: String(ae.value).length > 16 ? pv + '…' : pv, act: function () { copyTextRaw(ae.value); } });
-      items.push({ icon: '↔️', label: '全选输入', act: function () { ae.focus(); ae.select(); } });
+      var pv = String(inputText).slice(0, 16);
+      items.push({ icon: '📋', label: '复制输入内容', sub: String(inputText).length > 16 ? pv + '…' : pv, act: function () { copyTextRaw(inputText); } });
+      items.push({ icon: '↔️', label: '全选输入', act: function () { ae.focus();
+        if (ae.isContentEditable) {
+          var range = document.createRange(), selection = window.getSelection();
+          range.selectNodeContents(ae);
+          selection.removeAllRanges();
+          selection.addRange(range);
+        } else if (ae.select) { ae.select(); } } });
     } else if (!items.length && !img && !canvas) {
       items.push({ icon: '↔️', label: '全选页面文字', act: selectAllBody });
     }

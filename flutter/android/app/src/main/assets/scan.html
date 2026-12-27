@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; media-src blob:">
+<style>
+body{background:#121c2e;color:white;font:18px sans-serif;text-align:center;margin:0;padding:36px 16px}
+video{display:block;width:100%;max-height:66vh;object-fit:contain;border-radius:12px}
+button{font:inherit;background:white;color:#174293;border:0;padding:12px 28px;border-radius:22px}
+</style>
+</head><body>
+<p id="hint" role="status">请将电脑上的配对二维码放入画面</p>
+<video autoplay playsinline muted></video>
+<p><button onclick="finish('')">取消扫码</button></p>
+<script src="jsqr.min.js"></script>
+<script>
+const video=document.querySelector('video'), hint=document.querySelector('#hint');
+const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d',{willReadFrequently:true});
+let done=false;
+function stop(){if(video.srcObject)video.srcObject.getTracks().forEach(t=>t.stop())}
+function finish(data){if(done)return;done=true;stop();Pairing.finish(data)}
+window.addEventListener('pagehide',stop);
+async function start(){
+ try {
+  video.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}},audio:false});
+  await video.play();
+  frame();
+ }catch(e){hint.textContent='无法使用相机，请检查权限或返回手动配对。'}
+}
+function frame(){
+ if(done)return;
+ if(video.readyState>=2&&video.videoWidth){
+  const scale=Math.min(1,960/Math.max(video.videoWidth,video.videoHeight));
+  const w=canvas.width=Math.round(video.videoWidth*scale),h=canvas.height=Math.round(video.videoHeight*scale);
+  ctx.drawImage(video,0,0,w,h);
+  const hit=jsQR(ctx.getImageData(0,0,w,h).data,w,h,{inversionAttempts:'dontInvert'});
+  if(hit){
+   if(hit.data.startsWith('WC1|')&&hit.data.length<=134)return finish(hit.data);
+   hint.textContent='无法识别，请扫描重构版工作日历的配对二维码';
+  }
+ }
+ setTimeout(frame,140);
+}
+start();
+</script></body></html>

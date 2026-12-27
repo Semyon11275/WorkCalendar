@@ -114,6 +114,13 @@ class TestEndpoints(ApiTestBase):
         self.assertEqual(len(data["months"]), 6)
         self.assertIn("by_category", data)
 
+    def test_invalid_replace_preserves_entire_store(self):
+        self._req("POST", "/api/competitions", self._sample("keep"))
+        for rows in ([], [self._sample("new"), {}], [self._sample("dup")]*2):
+            code, _ = self._req("POST", "/api/sync", {"mode": "replace", "competitions": rows})
+            self.assertEqual(code, 400)
+            self.assertEqual([c.name for c in self.store.all()], ["keep"])
+
     def test_sync_replace(self):
         code, data = self._req("POST", "/api/sync", {
             "mode": "replace",

@@ -8,6 +8,28 @@ library;
 import 'rules.dart';
 
 /// 里程碑：{name, date}，date 为 YYYY-MM-DD。
+List<Milestone> parseMilestoneLines(String input) {
+  final result = <Milestone>[];
+  final lines = input.split('\n');
+  for (var i = 0; i < lines.length; i++) {
+    final line = lines[i].trim();
+    if (line.isEmpty) continue;
+    final separator = line.lastIndexOf(RegExp('[:：]'));
+    final date = separator < 0
+        ? null
+        : parseDate(line.substring(separator + 1).trim());
+    if (date == null ||
+        separator <= 0 ||
+        line.substring(0, separator).trim().isEmpty) {
+      throw ValidationError('第 ${i + 1} 行里程碑格式错误，请填写名称和有效日期，例如 初评:2027-03-05');
+    }
+    result.add(
+      Milestone(name: line.substring(0, separator).trim(), date: date),
+    );
+  }
+  return result;
+}
+
 class Milestone {
   Milestone({required this.name, required this.date});
   final String name;
@@ -37,8 +59,6 @@ class Competition {
     required this.id,
     required this.name,
     required this.deadline,
-    this.suggestedDeadline,
-    this.deadlineBufferDays,
     List<Milestone>? milestones,
     this.category = '',
     this.organizer = '',
@@ -59,19 +79,17 @@ class Competition {
     this.createdAt = '',
     this.updatedAt = '',
     Map<String, dynamic>? extra,
-  })  : milestones = List<Milestone>.from(milestones ?? const []),
-        deliverables = List<dynamic>.from(deliverables ?? const []),
-        submission = Map<String, dynamic>.from(submission ?? const {}),
-        format = Map<String, dynamic>.from(format ?? const {}),
-        tags = List<dynamic>.from(tags ?? const []),
-        reminderDays = List<dynamic>.from(reminderDays ?? const [7, 1]),
-        extra = Map<String, dynamic>.from(extra ?? const {});
+  }) : milestones = List<Milestone>.from(milestones ?? const []),
+       deliverables = List<dynamic>.from(deliverables ?? const []),
+       submission = Map<String, dynamic>.from(submission ?? const {}),
+       format = Map<String, dynamic>.from(format ?? const {}),
+       tags = List<dynamic>.from(tags ?? const []),
+       reminderDays = List<dynamic>.from(reminderDays ?? const [7, 1]),
+       extra = Map<String, dynamic>.from(extra ?? const {});
 
   String id;
   String name;
   DateTime deadline;
-  DateTime? suggestedDeadline;
-  int? deadlineBufferDays;
   List<Milestone> milestones;
   String category;
   String organizer;
@@ -95,35 +113,27 @@ class Competition {
   /// 旧版未知字段原样保留。
   Map<String, dynamic> extra;
 
-  /// 临期线（计算属性，永不落盘；导出时旧版会另存一份 suggested_deadline）。
-  DateTime effectiveSuggested() => effectiveSuggestedImpl(      deadline: deadline,
-      suggestedDeadline: suggestedDeadline,
-      deadlineBufferDays: deadlineBufferDays);
-
-  /// 距临期线剩余自然日（今天=0，已过=负）。
-  int countdown([DateTime? from]) =>
-      daysBetween(effectiveSuggested(), from ?? today());
-
-  /// 距官方截止剩余自然日。
-  int officialCountdown([DateTime? from]) =>
-      daysBetween(deadline, from ?? today());
+  /// 唯一倒计时按官方日期计算，当天为零。
+  int countdown([DateTime? from]) => daysBetween(deadline, from ?? today());
 
   /// 自动状态 + 人工覆盖。
   String status([DateTime? from]) => computeStatus(
-      deadline: deadline,
-      suggestedDeadline: suggestedDeadline,
-      deadlineBufferDays: deadlineBufferDays,
-      signupStart: signupStart,
-      signupEnd: signupEnd,
-      statusOverride: statusOverride,
-      todayDate: from);
+    deadline: deadline,
+    signupStart: signupStart,
+    signupEnd: signupEnd,
+    statusOverride: statusOverride,
+    todayDate: from,
+  );
 
   String statusLabel([DateTime? from]) =>
       statusLabels[status(from)] ?? status(from);
 
   /// 过期隐藏（展示层语义）。
-  bool isStaleHidden([DateTime? from]) =>
-      isStaleHiddenImpl(deadline: deadline, status: status(from), todayDate: from);
+  bool isStaleHidden([DateTime? from]) => isStaleHiddenImpl(
+    deadline: deadline,
+    status: status(from),
+    todayDate: from,
+  );
 
   // ----- 序列化 -----
 
@@ -132,8 +142,6 @@ class Competition {
       'id': id,
       'name': name,
       'deadline': dateIso(deadline),
-      'suggested_deadline': dateIso(suggestedDeadline),
-      'deadline_buffer_days': deadlineBufferDays,
       'milestones': milestones.map((m) => m.toJson()).toList(),
       'category': category,
       'organizer': organizer,
@@ -159,43 +167,63 @@ class Competition {
   }
 
   static const Set<String> _knownKeys = {
-    'id', 'name', 'deadline', 'suggested_deadline', 'deadline_buffer_days',
-    'milestones', 'category', 'organizer', 'website', 'signup_start',
-    'signup_end', 'deadline_note', 'requirements', 'deliverables',
-    'submission', 'format', 'tags', 'status_override', 'reminder_days',
-    'notes', 'source', 'source_url', 'created_at', 'updated_at',
+    'id',
+    'name',
+    'deadline',
+    'milestones',
+    'category',
+    'organizer',
+    'website',
+    'signup_start',
+    'signup_end',
+    'deadline_note',
+    'requirements',
+    'deliverables',
+    'submission',
+    'format',
+    'tags',
+    'status_override',
+    'reminder_days',
+    'notes',
+    'source',
+    'source_url',
+    'created_at',
+    'updated_at',
   };
 
   /// 从旧版 JSON 构造。strict=true 校验必填与日期逻辑（导入用）；
-  /// 未知字段进 extra；status_override 非法、报名区间倒置、临期线晚于截止、
+  /// 旧版提醒字段仅作为 extra 原样备份。人工状态非法、报名区间倒置、
   /// 里程碑晚于截止均视为非法。
-  static Competition fromLegacyJson(Map<String, dynamic> data,
-      {bool strict = true}) {
+  static Competition fromLegacyJson(
+    Map<String, dynamic> data, {
+    bool strict = true,
+  }) {
     final name = '${data['name'] ?? ''}'.trim();
     final deadline = parseDate(data['deadline']);
     if (name.isEmpty) throw ValidationError('name 不能为空');
     if (deadline == null) {
       throw ValidationError('deadline 不是有效日期: ${data['deadline']}');
     }
-    for (final key in ['suggested_deadline', 'signup_start', 'signup_end']) {
-      if (data[key] != null && data[key] != '' && parseDate(data[key]) == null) {
+    for (final key in ['signup_start', 'signup_end']) {
+      if (data[key] != null &&
+          data[key] != '' &&
+          parseDate(data[key]) == null) {
         throw ValidationError('$key 不是有效日期，请勿填写推测日期');
       }
     }
-    final suggested = parseDate(data['suggested_deadline']);
     final signupStart = parseDate(data['signup_start']);
     final signupEnd = parseDate(data['signup_end']);
     final overrideRaw = data['status_override'];
-    final override =
-        (overrideRaw == null || overrideRaw == '') ? null : '$overrideRaw';
+    final override = (overrideRaw == null || overrideRaw == '')
+        ? null
+        : '$overrideRaw';
     if (override != null && !validOverrides.contains(override)) {
       throw ValidationError('status_override 非法: $override');
     }
-    if (signupStart != null && signupEnd != null && signupStart.isAfter(signupEnd)) {
+    if (signupStart != null &&
+        signupEnd != null &&
+        signupStart.isAfter(signupEnd)) {
       throw ValidationError('报名开始晚于报名结束');
-    }
-    if (suggested != null && suggested.isAfter(deadline)) {
-      throw ValidationError('临期线晚于官方截止');
     }
     final milestones = <Milestone>[];
     for (final ms in (data['milestones'] as List? ?? const [])) {
@@ -215,8 +243,6 @@ class Competition {
           : '${data['id']}',
       name: name,
       deadline: deadline,
-      suggestedDeadline: suggested,
-      deadlineBufferDays: _intOrNull(data['deadline_buffer_days']),
       milestones: milestones,
       category: '${data['category'] ?? ''}',
       organizer: '${data['organizer'] ?? ''}',
@@ -226,7 +252,9 @@ class Competition {
       deadlineNote: '${data['deadline_note'] ?? ''}',
       requirements: '${data['requirements'] ?? ''}',
       deliverables: (data['deliverables'] as List? ?? const []).toList(),
-      submission: Map<String, dynamic>.from(data['submission'] as Map? ?? const {}),
+      submission: Map<String, dynamic>.from(
+        data['submission'] as Map? ?? const {},
+      ),
       format: Map<String, dynamic>.from(data['format'] as Map? ?? const {}),
       tags: (data['tags'] as List? ?? const []).toList(),
       statusOverride: override,
@@ -248,7 +276,10 @@ class Competition {
     final merged = toLegacyJson();
     for (final e in newData.entries) {
       final v = e.value;
-      if (v == null || v == '' || (v is List && v.isEmpty) || (v is Map && v.isEmpty)) {
+      if (v == null ||
+          v == '' ||
+          (v is List && v.isEmpty) ||
+          (v is Map && v.isEmpty)) {
         continue;
       }
       merged[e.key] = v;
@@ -261,17 +292,30 @@ class Competition {
   }
 
   Competition copyWith({String? updatedAt}) => Competition(
-      id: id, name: name, deadline: deadline,
-      suggestedDeadline: suggestedDeadline,
-      deadlineBufferDays: deadlineBufferDays,
-      milestones: milestones, category: category, organizer: organizer,
-      website: website, signupStart: signupStart, signupEnd: signupEnd,
-      deadlineNote: deadlineNote, requirements: requirements,
-      deliverables: deliverables, submission: submission, format: format,
-      tags: tags, statusOverride: statusOverride, reminderDays: reminderDays,
-      notes: notes, source: source, sourceUrl: sourceUrl,
-      createdAt: createdAt, updatedAt: updatedAt ?? this.updatedAt,
-      extra: extra);
+    id: id,
+    name: name,
+    deadline: deadline,
+    milestones: milestones,
+    category: category,
+    organizer: organizer,
+    website: website,
+    signupStart: signupStart,
+    signupEnd: signupEnd,
+    deadlineNote: deadlineNote,
+    requirements: requirements,
+    deliverables: deliverables,
+    submission: submission,
+    format: format,
+    tags: tags,
+    statusOverride: statusOverride,
+    reminderDays: reminderDays,
+    notes: notes,
+    source: source,
+    sourceUrl: sourceUrl,
+    createdAt: createdAt,
+    updatedAt: updatedAt ?? this.updatedAt,
+    extra: extra,
+  );
 }
 
 /// 一条获奖记录。name 必填。
@@ -292,8 +336,8 @@ class Award {
     this.createdAt = '',
     this.updatedAt = '',
     Map<String, dynamic>? extra,
-  })  : certificateFiles = List<String>.from(certificateFiles ?? const []),
-        extra = Map<String, dynamic>.from(extra ?? const {});
+  }) : certificateFiles = List<String>.from(certificateFiles ?? const []),
+       extra = Map<String, dynamic>.from(extra ?? const {});
 
   String id;
   String name;
@@ -333,9 +377,20 @@ class Award {
   }
 
   static const Set<String> _knownKeys = {
-    'id', 'name', 'level', 'award_rank', 'is_first_author', 'role',
-    'competition', 'award_date', 'certificate_files', 'notes',
-    'source', 'source_url', 'created_at', 'updated_at',
+    'id',
+    'name',
+    'level',
+    'award_rank',
+    'is_first_author',
+    'role',
+    'competition',
+    'award_date',
+    'certificate_files',
+    'notes',
+    'source',
+    'source_url',
+    'created_at',
+    'updated_at',
   };
 
   /// 宽松解析与旧版一致：非法级别回落「校级」；is_first_author 兼容
@@ -343,15 +398,24 @@ class Award {
   static Award fromLegacyJson(Map<String, dynamic> data, {bool strict = true}) {
     final name = '${data['name'] ?? ''}'.trim();
     if (name.isEmpty) throw ValidationError('name 不能为空');
-    if (data['award_date'] != null && data['award_date'] != '' && parseDate(data['award_date']) == null) {
+    if (data['award_date'] != null &&
+        data['award_date'] != '' &&
+        parseDate(data['award_date']) == null) {
       throw ValidationError('获奖日期不是有效日期；仅知年月请留空，并在备注注明原文');
     }
     var level = '${data['level'] ?? '校级'}'.trim();
     if (!validAwardLevels.contains(level)) level = '校级';
     final first = data['is_first_author'];
-    final isFirst = first == true ||
-        const ['true', '1', 'yes', '是', '一作', '第一作者']
-            .contains('$first'.toLowerCase());
+    final isFirst =
+        first == true ||
+        const [
+          'true',
+          '1',
+          'yes',
+          '是',
+          '一作',
+          '第一作者',
+        ].contains('$first'.toLowerCase());
     final certsRaw = data['certificate_files'] ?? data['certificate'];
     final certs = <String>[];
     if (certsRaw is List) {
@@ -365,7 +429,16 @@ class Award {
     };
     return Award(
       id: '${data['id'] ?? ''}'.isEmpty
-          ? makeAwardId(name, data['award_date'])
+          ? makeAwardId(
+              [
+                name,
+                data['competition'] ?? '',
+                data['level'] ?? '',
+                data['award_rank'] ?? '',
+                data['role'] ?? '',
+              ].join('|'),
+              data['award_date'],
+            )
           : '${data['id']}',
       name: name,
       level: level,
@@ -387,30 +460,26 @@ class Award {
   }
 
   Award copyWith({String? updatedAt}) => Award(
-      id: id, name: name, level: level, awardRank: awardRank,
-      isFirstAuthor: isFirstAuthor, role: role, competition: competition,
-      awardDate: awardDate, certificateFiles: certificateFiles, notes: notes,
-      source: source, sourceUrl: sourceUrl, createdAt: createdAt,
-      updatedAt: updatedAt ?? this.updatedAt, extra: extra);
+    id: id,
+    name: name,
+    level: level,
+    awardRank: awardRank,
+    isFirstAuthor: isFirstAuthor,
+    role: role,
+    competition: competition,
+    awardDate: awardDate,
+    certificateFiles: certificateFiles,
+    notes: notes,
+    source: source,
+    sourceUrl: sourceUrl,
+    createdAt: createdAt,
+    updatedAt: updatedAt ?? this.updatedAt,
+    extra: extra,
+  );
 }
 
-DateTime effectiveSuggestedImpl({
+bool isStaleHiddenImpl({
   required DateTime deadline,
-  DateTime? suggestedDeadline,
-  int? deadlineBufferDays,
-}) =>
-    effectiveSuggested(
-        deadline: deadline,
-        suggestedDeadline: suggestedDeadline,
-        deadlineBufferDays: deadlineBufferDays);
-
-bool isStaleHiddenImpl(
-        {required DateTime deadline, String? status, DateTime? todayDate}) =>
-    isStaleHidden(deadline: deadline, status: status, todayDate: todayDate);
-
-int? _intOrNull(Object? v) {
-  if (v == null || v == '') return null;
-  final n = v is int ? v : int.tryParse('$v');
-  if (n == null) return null;
-  return n < 0 ? 0 : n;
-}
+  String? status,
+  DateTime? todayDate,
+}) => isStaleHidden(deadline: deadline, status: status, todayDate: todayDate);

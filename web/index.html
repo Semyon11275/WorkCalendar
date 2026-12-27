@@ -21,6 +21,13 @@
   .nav-item.active { @apply bg-gradient-to-r from-indigo-500 to-violet-500 text-white font-medium shadow-md shadow-indigo-500/25; }
   .nav-item.active:hover { @apply text-white; }
   .badge { @apply inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium whitespace-nowrap; }
+  /* 可截断徽章：表格/紧急区里的长类别名用省略号收尾，而不是被硬切掉半个字 */
+  .badge-trunc { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
+  /* AI 快捷提问胶囊（此前只在 mobile.html 定义，桌面页漏了导致按钮变成裸文字） */
+  .chip { @apply inline-flex items-center px-3.5 py-1.5 rounded-full text-xs font-medium whitespace-nowrap cursor-pointer select-none border transition-all duration-150; }
+  .chip-off { @apply bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-600; }
+  .chip-off:hover { @apply border-indigo-300 text-indigo-600 dark:border-indigo-500 dark:text-indigo-300; }
+  .chip-on { @apply border-transparent text-white; }
   .btn { @apply inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-sm font-medium cursor-pointer transition-all duration-200 select-none active:scale-[0.97]; }
   .btn-primary { @apply bg-gradient-to-r from-indigo-500 to-violet-500 text-white shadow-md shadow-indigo-500/25 hover:shadow-lg hover:shadow-indigo-500/35 hover:brightness-110; }
   .btn-ghost { @apply bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-700/60 dark:text-slate-200 dark:hover:bg-slate-600/70; }
@@ -51,10 +58,13 @@
 
   /* 时间线图表区：手写双列网格（不依赖 Tailwind 运行时，修复宽屏单列堆叠/溢出） */
   .tl-grid-2 { display: grid; grid-template-columns: 1fr; gap: 16px; }
+  /* 网格子项默认 min-width:auto，会被内部 canvas 的旧宽度撑住导致整列溢出，必须允许收缩 */
+  .tl-grid-2 > * { min-width: 0; }
   @media (min-width: 1024px) { .tl-grid-2 { grid-template-columns: 1fr 1fr; } }
 
-  /* AI 助手页：高度锁定视口，输入框始终可见 */
-  #view-ai { height: calc(100dvh - 130px); display: flex; flex-direction: column; }
+  /* AI 助手页：高度由 aiFitHeight() 按实际可视区计算（原来写死 100dvh-130px，
+     叠加顶栏/内边距/临期横幅后会比可视区高约 44px，底部发送按钮被截断） */
+  #view-ai { min-height: 0; display: flex; flex-direction: column; }
   #view-ai.hidden { display: none; }
 
   /* ---------- 动画 ---------- */
@@ -75,6 +85,16 @@
   .bar-soon { border-left: 4px solid #f59e0b; }
   .bar-calm { border-left: 4px solid #10b981; }
   .bar-done { border-left: 4px solid #94a3b8; }
+
+  /* ---------- 窄窗口（769–1279px）：列表表格列精简，避免横向溢出把操作列挤到视野外 ---------- */
+  @media (max-width: 1279px) {
+    #view-list th:nth-child(4), #view-list td:nth-child(4),
+    #view-list th:last-child, #view-list td:last-child { display: none; }
+    #view-list td:first-child { max-width: 240px !important; }
+    #view-list td:nth-child(2) > div { max-width: 152px; }
+    #view-list td { padding-left: 10px; padding-right: 10px; }
+    #view-list th { padding-left: 10px; padding-right: 10px; }
+  }
 
   /* ---------- 移动端适配(≤768px,手机浏览器/安卓壳) ---------- */
   @media (max-width: 768px) {
@@ -167,8 +187,8 @@
     </span>
     <input id="searchBox" class="input !w-36 xl:!w-52 !pl-9 !py-2 !rounded-full" placeholder="搜索…" autocomplete="off">
   </div>
-  <select id="catFilter" class="input !w-24 xl:!w-28 !py-2 !rounded-full !text-xs shrink-0 mobile-hide"></select>
-  <select id="statusFilter" class="input !w-28 xl:!w-32 !py-2 !rounded-full !text-xs shrink-0 mobile-hide"></select>
+  <select id="catFilter" class="input !w-28 xl:!w-36 !py-2 !rounded-full !text-xs shrink-0 mobile-hide" title="按类别筛选"></select>
+  <select id="statusFilter" class="input !w-32 xl:!w-40 !py-2 !rounded-full !text-xs shrink-0 mobile-hide" title="默认隐藏过期超过 5 天且未完成的比赛，可选「全览」查看全部"></select>
   <button class="btn btn-primary !py-2 shrink-0 whitespace-nowrap !px-3" onclick="openForm()"><span class="hidden sm:inline">＋ 添加比赛</span><span class="sm:hidden text-base leading-none">＋</span></button>
   <button class="btn btn-ghost !py-2 shrink-0 whitespace-nowrap mobile-hide" onclick="go('import')">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4" aria-hidden="true"><path d="M12 4v11"/><path d="m7 11 5 5 5-5"/><line x1="4" y1="20" x2="20" y2="20"/></svg>
@@ -378,7 +398,7 @@ function go(view) {
   render();
 }
 function render() {
-  if (!S.comps) return;
+  if (!Array.isArray(S.comps)) return;
   showUrgentBanner();
   const v = S.view;
   if (v === 'overview') renderOverview();
@@ -421,7 +441,7 @@ function renderOverview() {
     return `
     <div class="flex items-center gap-3.5 p-3 rounded-xl bg-slate-50/80 dark:bg-slate-700/40 ${bar} cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors" onclick="openDetail('${c.id}')">
       <div class="flex-1 min-w-0"><div class="font-medium truncate">${esc(c.name)}</div>
-      <div class="muted mt-0.5"><span class="badge ${catColor(c.category)} !px-2 !py-0.5 !text-[10px] mr-1.5">${esc(c.category || '未分类')}</span>临期线 ${fmtDate(c.suggested_deadline)} · 官方 ${fmtDate(c.deadline)}</div></div>
+      <div class="muted mt-0.5 flex flex-wrap items-center gap-x-1.5"><span class="badge badge-trunc ${catColor(c.category)} !px-2 !py-0.5 !text-[10px] max-w-[220px]">${esc(c.category || '未分类')}</span><span>临期线 ${fmtDate(c.suggested_deadline)} · 官方 ${fmtDate(c.deadline)}</span></div></div>
       ${countdownBadge(c)}</div>`; }).join('') + `</div>`;
   html += `</div>`;
   html += `<div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
@@ -475,14 +495,14 @@ function renderList() {
       <button class="btn btn-primary" onclick="openForm()">＋ 添加第一个比赛</button></div>`;
     $('view-list').innerHTML = html; return;
   }
-  html += `<div class="card overflow-x-auto"><table class="w-full min-w-[900px]"><thead class="bg-slate-50/80 dark:bg-slate-700/30"><tr>
+  html += `<div class="card overflow-x-auto"><table class="w-full min-w-[720px]"><thead class="bg-slate-50/80 dark:bg-slate-700/30"><tr>
     <th>名称</th><th>类别</th><th>临期线</th><th>官方截止</th><th>倒计时</th><th>状态</th><th class="text-right">操作</th></tr></thead><tbody>`;
   for (const c of show) {
     const bar = c.status === 'submitted' || c.status === 'done' || c.status === 'abandoned' ? 'bar-done' : c.countdown <= 7 ? 'bar-urgent' : c.countdown <= 30 ? 'bar-soon' : 'bar-calm';
     html += `<tr class="tr-row border-t border-slate-100/80 dark:border-slate-700/50 ${bar} cursor-pointer" onclick="openDetail('${c.id}')">
       <td class="max-w-[300px]"><div class="font-medium truncate" title="${esc(c.name)}">${esc(c.name)}</div>
         ${c.milestones?.length ? `<div class="muted truncate mt-0.5">⛳ ${esc(c.milestones.map(m => m.name).join('、'))}</div>` : ''}</td>
-      <td><span class="badge ${catColor(c.category)} !text-[11px]">${esc(c.category || '未分类')}</span></td>
+      <td class="max-w-[220px]"><div class="truncate"><span class="badge badge-trunc ${catColor(c.category)} !text-[11px]" title="${esc(c.category || '未分类')}">${esc(c.category || '未分类')}</span></div></td>
       <td><span class="font-semibold">${fmtDate(c.suggested_deadline)}</span>${c.suggested_deadline !== c.deadline ? `<div class="muted mt-0.5">官方 ${fmtDate(c.deadline)}</div>` : ''}</td>
       <td class="muted">${fmtDate(c.deadline)}</td>
       <td>${countdownBadge(c)}</td>
@@ -536,10 +556,16 @@ function renderTimeline() {
   const height = Math.max(460, Math.max(visible.length, 1) * rowH + 100);
   const fmt = (t) => { const d = new Date(t); return `${d.getMonth() + 1}/${d.getDate()}`; };
   const fmtFull = (t) => { const d = new Date(t); return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`; };
+  /* 顶部月份尺：只在「月初刻度 / 窗口起点」标注，否则同一月份会沿着刻度重复出现 4 次「11月」 */
+  const monthLabel = (v) => {
+    const d = new Date(v);
+    if (Math.abs(v - minDate) < 12 * 3600 * 1000) return `${d.getMonth() + 1}月`;
+    return d.getDate() === 1 ? `${d.getMonth() + 1}月` : '';
+  };
   $('view-timeline').innerHTML = `
     <div class="card p-5 anim-in">
       <div class="flex items-center gap-2 mb-1">
-        <h3 class="font-bold flex items-center gap-2"><span class="w-1.5 h-4 rounded-full bg-gradient-to-b from-indigo-500 to-violet-500 inline-block"></span>时间线（甘特图）</h3>
+        <h3 class="font-bold flex items-center gap-2 shrink-0 whitespace-nowrap"><span class="w-1.5 h-4 rounded-full bg-gradient-to-b from-indigo-500 to-violet-500 inline-block"></span>时间线（甘特图）</h3>
         <div class="flex-1"></div>
         <span class="muted text-xs">窗口内 ${visible.length} 个比赛${laterCount ? ` · ${laterCount} 个更晚（窗口外）` : ''}${endedCount ? ` · ${endedCount} 个已结束（灰色）` : ''}</span>
       </div>
@@ -559,10 +585,10 @@ function renderTimeline() {
     </div>
     <div class="card p-5 anim-in mt-4">
       <div class="flex items-center gap-3 mb-4">
-        <h3 class="font-bold flex items-center gap-2"><span class="w-1.5 h-4 rounded-full bg-gradient-to-b from-indigo-500 to-violet-500 inline-block"></span>📊 图表分析</h3>
+        <h3 class="font-bold flex items-center gap-2 shrink-0 whitespace-nowrap"><span class="w-1.5 h-4 rounded-full bg-gradient-to-b from-indigo-500 to-violet-500 inline-block"></span>📊 图表分析</h3>
         <div class="flex-1"></div>
-        <label class="muted">到期统计口径</label>
-        <select id="dueMode" class="input w-40 !py-2" onchange="renderDueChart()"><option value="suggested">临期线</option><option value="official">官方截止</option></select>
+        <label class="muted shrink-0 whitespace-nowrap">到期统计口径</label>
+        <select id="dueMode" class="input !w-40 !py-2 shrink-0" onchange="renderDueChart()"><option value="suggested">临期线</option><option value="official">官方截止</option></select>
       </div>
       <div class="tl-grid-2">
         <div class="bg-slate-50/60 dark:bg-slate-700/20 rounded-2xl p-4"><h4 class="font-bold text-sm mb-3 flex items-center gap-2">⏳ 倒计时排行</h4><div id="cdChart" style="height:320px"></div></div>
@@ -612,8 +638,8 @@ function renderTimeline() {
         show: !isMobile,
         type: 'time', position: 'top', min: minDate, max: maxDate,
         axisLabel: {
-          fontSize: 10, color: '#94a3b8', hideOverlap: false,
-          formatter: (v) => { const d = new Date(v); return `${d.getMonth() + 1}月`; },
+          fontSize: 10, color: '#94a3b8', hideOverlap: false, showMinLabel: true,
+          formatter: (v) => monthLabel(v),
         },
         axisLine: { show: false }, axisTick: { show: false },
         splitLine: { show: false }, axisPointer: { show: false },
@@ -656,11 +682,19 @@ function renderTimeline() {
         // 临期线红旗 + 日期小字
         const sx = X(sd);
         parts.push({ type: 'path', shape: { path: 'M0,-6 L6,0 L0,6 L-6,0 Z', x: sx - 6, y: y - 6 }, style: { fill: ended ? '#94a3b8' : '#f43f5e' } });
-        parts.push({ type: 'text', style: { text: fmt(sd), x: sx, y: y - barH / 2 - 5, fill: ended ? '#94a3b8' : '#f43f5e', fontSize: 9, align: 'center' } });
         // 官方截止方块 + 日期小字
         const dx = X(dl);
+        /* 临期线与官方截止只差几天时，两串日期会叠在一起糊成一团：只保留官方截止那串；
+           临期线落在窗口外时也不画日期（原本会被夹到左边缘，压在第一行的条上） */
+        const tooClose = Math.abs(dx - sx) < 42;
+        if (!tooClose && sx > plotL + 12 && sx < plotR - 12) {
+          parts.push({ type: 'text', style: { text: fmt(sd), x: sx, y: y - barH / 2 - 5, fill: ended ? '#94a3b8' : '#f43f5e', fontSize: 9, align: 'center' } });
+        }
         parts.push({ type: 'rect', shape: { x: dx - 4, y: y - 8, width: 8, height: 16 }, style: { fill: '#334155' } });
-        parts.push({ type: 'text', style: { text: fmt(dl), x: dx + 7, y: y - 5, fill: '#64748b', fontSize: 9, align: 'left' } });
+        /* 日期靠近右边界时改为左对齐，避免文字画出绘图区 */
+        const dlText = fmt(dl);
+        const dlFlip = dx + 7 + dlText.length * 6 > plotR - 2;
+        parts.push({ type: 'text', style: { text: dlText, x: dlFlip ? dx - 7 : dx + 7, y: y - 5, fill: '#64748b', fontSize: 9, align: dlFlip ? 'right' : 'left' } });
         // 里程碑圆点
         for (const ms of c.milestone_countdowns || []) {
           const mx = X(ts(ms.date));
@@ -669,13 +703,15 @@ function renderTimeline() {
         return { type: 'group', children: parts };
       },
       encode: { x: [1, 2], y: 0 },
-      clip: true,
+      /* 自定义图元已在 renderItem 里按绘图区边界钳制；关掉 clip 让「今天」标签能画在绘图区上沿 */
+      clip: false,
       data: visible.map((c, i) => [i, ts(c.deadline), ts(c.suggested_deadline), c]),
       // 今天线（必须放在 series 内部才生效）
       markLine: {
         silent: true, symbol: 'none',
         lineStyle: { color: '#f43f5e', width: 1.5, type: 'dashed' },
-        label: { show: true, formatter: '今天', position: 'insideEndTop', fontSize: 10, color: '#f43f5e' },
+        /* 竖向线的标签默认会转 90° 立起来压住第一行，这里改成水平、贴在绘图区上沿 */
+        label: { show: true, formatter: '今天', position: 'insideEndTop', rotate: 0, fontSize: 10, color: '#f43f5e' },
         data: [{ xAxis: ts(today) }],
       },
     }],
@@ -699,9 +735,9 @@ function renderTimeline() {
 /* ---------- 图表 ---------- */
 function renderCharts() {
   $('view-charts').innerHTML = `
-    <div class="flex items-center gap-3 mb-4 anim-in"><h3 class="font-bold text-lg flex items-center gap-2"><span class="w-1.5 h-5 rounded-full bg-gradient-to-b from-indigo-500 to-violet-500 inline-block"></span>图表分析</h3><div class="flex-1"></div>
-      <label class="muted">到期统计口径</label>
-      <select id="dueMode" class="input w-40 !py-2" onchange="renderDueChart()"><option value="suggested">临期线</option><option value="official">官方截止</option></select>
+    <div class="flex items-center gap-3 mb-4 anim-in"><h3 class="font-bold text-lg flex items-center gap-2 shrink-0 whitespace-nowrap"><span class="w-1.5 h-5 rounded-full bg-gradient-to-b from-indigo-500 to-violet-500 inline-block"></span>图表分析</h3><div class="flex-1"></div>
+      <label class="muted shrink-0 whitespace-nowrap">到期统计口径</label>
+      <select id="dueMode" class="input !w-40 !py-2 shrink-0" onchange="renderDueChart()"><option value="suggested">临期线</option><option value="official">官方截止</option></select>
     </div>
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-4">
       <div class="card p-5"><h4 class="font-bold text-sm mb-3 flex items-center gap-2">⏳ 倒计时排行</h4><div id="cdChart" style="height:380px"></div></div>
@@ -725,7 +761,7 @@ function renderCountdownChart() {
       type: 'bar', data: rows.map(c => ({
         value: c.countdown,
         itemStyle: { color: { type: 'linear', x: 0, y: 0, x2: 1, y2: 0, colorStops: c.countdown <= 3 ? [{ offset: 0, color: '#e11d48' }, { offset: 1, color: '#f43f5e' }] : c.countdown <= 7 ? [{ offset: 0, color: '#f43f5e' }, { offset: 1, color: '#fb7185' }] : c.countdown <= 30 ? [{ offset: 0, color: '#f59e0b' }, { offset: 1, color: '#fbbf24' }] : [{ offset: 0, color: '#10b981' }, { offset: 1, color: '#34d399' }] }, borderRadius: [0, 8, 8, 0] },
-      })), label: { show: true, position: 'right', formatter: p => `剩 ${p.value} 天`, fontSize: 11, color: '#64748b', fontWeight: 600 }, barWidth: 14,
+      })), label: { show: true, position: 'right', formatter: p => p.value < 0 ? `已过 ${-p.value} 天` : `剩 ${p.value} 天`, fontSize: 11, color: '#64748b', fontWeight: 600 }, barWidth: 14,
     }],
     tooltip: { backgroundColor: 'rgba(15,23,42,0.9)', textStyle: { color: '#fff', fontSize: 12 }, borderWidth: 0, formatter: p => `${esc(rows[p.dataIndex].name)}<br>剩 <b>${p.value}</b> 天<br>临期线 ${rows[p.dataIndex].suggested_deadline}` },
   });
@@ -754,10 +790,17 @@ function renderDueChart() {
 }
 function renderCategoryChart() {
   const chart = getChart('catChart');
-  const cats = Object.entries(S.stats.by_category).map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value);
+  let cats = Object.entries(S.stats.by_category).map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value);
+  /* 类别多且名字长时，饼图外圈标签会互相压住：只画前 8 类，其余合并成「其他」 */
+  if (cats.length > 8) {
+    const rest = cats.slice(8).reduce((s, c) => s + c.value, 0);
+    cats = cats.slice(0, 8).concat([{ name: '其他 ' + (cats.length - 8) + ' 类', value: rest }]);
+  }
   chart.setOption({
     color: ['#8b5cf6', '#f43f5e', '#10b981', '#f59e0b', '#0ea5e9', '#a78bfa', '#94a3b8'],
-    series: [{ type: 'pie', radius: ['48%', '72%'], data: cats, label: { fontSize: 11, formatter: '{b}\n{c} 个', color: '#64748b' }, emphasis: { scaleSize: 6, itemStyle: { shadowBlur: 16, shadowColor: 'rgba(0,0,0,0.12)' } }, itemStyle: { borderRadius: 6, borderColor: '#fff', borderWidth: 2 } }],
+    series: [{ type: 'pie', radius: ['48%', '72%'], data: cats, avoidLabelOverlap: true, labelLayout: { hideOverlap: true },
+      label: { fontSize: 11, formatter: p => (p.name.length > 11 ? p.name.slice(0, 11) + '…' : p.name) + '\n' + p.value + ' 个', color: '#64748b' },
+      emphasis: { scaleSize: 6, itemStyle: { shadowBlur: 16, shadowColor: 'rgba(0,0,0,0.12)' } }, itemStyle: { borderRadius: 6, borderColor: '#fff', borderWidth: 2 } }],
     tooltip: { trigger: 'item', backgroundColor: 'rgba(15,23,42,0.9)', textStyle: { color: '#fff', fontSize: 12 }, borderWidth: 0, formatter: p => `${esc(p.name)}：<b>${p.value}</b> 个（${p.percent}%）` },
   });
   chart.on('click', p => { S.filter.cats = [p.name]; S.filter.statuses = []; go('list'); refresh(); });
@@ -1065,9 +1108,9 @@ async function viewAwardDetail(id) {
   let a = S_AWARDS.list.find(x => x.id === id);
   if (!a) a = (await api('/api/awards/' + id)).award;
   $('drawerPanel').innerHTML = `
-    <div class="h-24 bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500 relative px-6 pt-5 pb-4">
+    <div class="min-h-24 bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500 relative px-6 pt-5 pb-4">
       <div class="absolute right-4 top-4"><button class="w-8 h-8 rounded-full bg-white/20 text-white hover:bg-white/30 backdrop-blur flex items-center justify-center text-sm transition-colors" onclick="closeDrawer()">✕</button></div>
-      <div class="text-white/70 text-xs mb-1">${levelBadge(a.level)} ${a.award_rank ? '· ' + esc(a.award_rank) : ''} ${a.is_first_author ? '· ✍️ 一作' : a.role ? '· ' + esc(a.role) : ''}</div>
+      <div class="text-white/70 text-xs mb-1 pr-9">${levelBadge(a.level)} ${a.award_rank ? '· ' + esc(a.award_rank) : ''} ${a.is_first_author ? '· ✍️ 一作' : a.role ? '· ' + esc(a.role) : ''}</div>
       <h2 class="text-xl font-bold text-white leading-snug pr-8">${esc(a.name)}</h2>
     </div>
     <div class="p-6">
@@ -1281,13 +1324,18 @@ async function doBackup() {
 S.ai = { messages: [], cfg: null, busy: false, attach: [] };
 function aiFitHeight() {
   const view = $('view-ai'), ma = $('mainArea');
-  if (view && ma && !view.classList.contains('hidden')) {
-    view.style.height = Math.max(320, ma.clientHeight - 48) + 'px';
-  }
+  if (!view || !ma || view.classList.contains('hidden')) return;
+  /* 按「视口可视区 - 视图实际起点 - 底部内边距」算，临期横幅出现时也能自动让位；
+     原来用 mainArea.clientHeight - 48，没算横幅与内边距，底部输入框会掉到屏幕外 */
+  const top = view.getBoundingClientRect().top;
+  const bottom = ma.getBoundingClientRect().bottom;
+  const padB = parseFloat(getComputedStyle(ma).paddingBottom) || 0;
+  view.style.height = Math.max(320, Math.round(bottom - padB - top)) + 'px';
 }
+window.addEventListener('resize', aiFitHeight);
 function renderAi() {
   $('view-ai').innerHTML = `
-    <div class="flex flex-col" style="height:calc(100dvh - 140px)">
+    <div class="flex flex-col" style="height:100%;min-height:0">
       <div class="flex items-center gap-3 mb-3">
         <h3 class="font-bold text-lg flex items-center gap-2"><span class="w-1.5 h-5 rounded-full bg-gradient-to-b from-indigo-500 to-violet-500 inline-block"></span>🤖 AI 助手</h3>
         <span id="aiBadge" class="badge bg-slate-100 text-slate-500 dark:bg-slate-700 dark:text-slate-300">加载中…</span>
@@ -1360,12 +1408,14 @@ async function aiLoadCfg() {
   }
   if (S.ai.cfg && !S.ai.cfg.has_key) {
     $('aiCfgPanel').classList.remove('hidden');
-    $('aiCfgHint').innerHTML = '尚未配置 API Key。申请地址：' + (S.ai.cfg.key_url || '');
+    $('aiCfgHint').innerHTML = '尚未配置 API Key。' + (S.ai.cfg.key_url ? '申请地址：' + S.ai.cfg.key_url : '');
   }
 }
 function aiRenderBadge() {
   const c = S.ai.cfg;
-  $('aiBadge').textContent = c ? (c.provider_label + ' · ' + c.model + (c.has_key ? '' : ' · 未配置 Key')) : '不可用';
+  if (!c) { $('aiBadge').textContent = '不可用'; return; }
+  const name = c.provider_label || c.provider || 'AI';
+  $('aiBadge').textContent = name + ' · ' + (c.model || '默认模型') + (c.has_key ? '' : ' · 未配置 Key');
 }
 async function aiSaveCfg() {
   const body = {
@@ -1417,11 +1467,14 @@ async function aiAddFiles(input) {
 function renderAiMsgs() {
   const box = $('aiChat'); if (!box) return;
   if (!S.ai.messages.length) {
+    /* 空态在对话区垂直居中，避免整块内容贴在顶部、下面留一大片空白 */
     box.innerHTML = `
-      <div class="text-center muted py-6">和 AI 说句话，它可以直接帮你查、加、改、删比赛和获奖。<br>删除操作 AI 会先跟你确认。</div>
-      <div class="flex flex-wrap gap-2 justify-center">
-        ${['最近有什么快截止的？', '帮我加一个比赛：2026 全国大学生工业设计大赛，11 月 1 日截止', '把含「包装」的比赛都列出来', '本周要做什么？'].map(t =>
-      `<button class="chip chip-off" onclick="aiQuick(this.textContent)">${t}</button>`).join('')}
+      <div class="h-full flex flex-col items-center justify-center gap-4 py-4">
+        <div class="text-center muted">和 AI 说句话，它可以直接帮你查、加、改、删比赛和获奖。<br>删除操作 AI 会先跟你确认。</div>
+        <div class="flex flex-wrap gap-2 justify-center">
+          ${['最近有什么快截止的？', '帮我加一个比赛：2026 全国大学生工业设计大赛，11 月 1 日截止', '把含「包装」的比赛都列出来', '本周要做什么？'].map(t =>
+        `<button class="chip chip-off" onclick="aiQuick(this.textContent)">${t}</button>`).join('')}
+        </div>
       </div>`;
     return;
   }
@@ -1560,9 +1613,9 @@ async function openDetail(id) {
   const fmt = c.format || {};
   const del = (c.deliverables || []).map(d => `<li class="flex gap-2"><span class="text-indigo-400">▸</span><span>${esc(d)}</span></li>`).join('');
   $('drawerPanel').innerHTML = `
-    <div class="h-24 bg-gradient-to-r from-indigo-500 via-violet-500 to-purple-500 relative px-6 pt-5 pb-4">
+    <div class="min-h-24 bg-gradient-to-r from-indigo-500 via-violet-500 to-purple-500 relative px-6 pt-5 pb-4">
       <div class="absolute right-4 top-4"><button class="w-8 h-8 rounded-full bg-white/20 text-white hover:bg-white/30 backdrop-blur flex items-center justify-center text-sm transition-colors" onclick="closeDrawer()">✕</button></div>
-      <div class="text-white/70 text-xs mb-1">${esc(c.category || '未分类')}${c.organizer ? ' · ' + esc(c.organizer) : ''}</div>
+      <div class="text-white/70 text-xs mb-1 pr-9">${esc(c.category || '未分类')}${c.organizer ? ' · ' + esc(c.organizer) : ''}</div>
       <h2 class="text-xl font-bold text-white leading-snug pr-8">${esc(c.name)}</h2>
       <div class="flex gap-2 mt-2.5">${statusBadge(c)} ${countdownBadge(c)}</div>
     </div>
@@ -1683,8 +1736,11 @@ async function submitForm() {
 function fillFilterOptions() {
   const cats = new Set((S.comps || []).map(c => c.category).filter(Boolean));
   $('catFilter').innerHTML = '<option value="">全部类别</option>' + [...cats].map(c => `<option ${S.filter.cats.includes(c) ? 'selected' : ''}>${esc(c)}</option>`).join('');
-  const statuses = [['', '全部状态（隐藏过期）'], ['all', '👁 全览（含过期）'], ['urgent', '🚨 即将截止'], ['past_suggested', '⚠️ 已过临期线'], ['submitting', '进行中'], ['open', '报名中'], ['not_started', '未开始'], ['overdue', '已截止'], ['submitted', '已提交'], ['done', '已完成'], ['abandoned', '已放弃']];
+  /* 选项文案尽量短：下拉宽度有限，长文案会被原生 select 直接裁掉（显示成「全部状态（隐」） */
+  const statuses = [['', '全部状态'], ['all', '👁 全览'], ['urgent', '🚨 即将截止'], ['past_suggested', '⚠️ 过临期线'], ['submitting', '进行中'], ['open', '报名中'], ['not_started', '未开始'], ['overdue', '已截止'], ['submitted', '已提交'], ['done', '已完成'], ['abandoned', '已放弃']];
   $('statusFilter').innerHTML = statuses.map(([v, l]) => `<option value="${v}" ${(v === 'all' ? S.filter.showAll : (v && S.filter.statuses.includes(v))) ? 'selected' : ''}>${l}</option>`).join('');
+  const cf = $('catFilter');
+  if (cf) cf.title = S.filter.cats.length ? '类别：' + S.filter.cats.join('、') : '按类别筛选';
   const dl = $('catList'); if (dl) dl.innerHTML = [...cats].map(c => `<option value="${esc(c)}">`).join('');
 }
 let searchDebounce = null;
@@ -1757,7 +1813,8 @@ setTimeout(() => wcUpdateAction('check'), 5000);
     }
   } catch (e) {}
   await refresh();
-  refreshAwards().catch(() => {});
+  /* 获奖数据是异步单独拉取的，拉完必须重渲染一次；否则直接打开 #awards 会一直停在「还没有获奖记录」 */
+  refreshAwards().then(renderAwards).catch(() => {});
   setInterval(() => { refresh().catch(() => {}); refreshAwards().catch(() => {}); }, 60000);  // 60s 静默刷新
 })().catch(e => { console.error(e); window.alert('启动未完成：' + (e.message || e) + '\n请保留数据目录，勿卸载或清空数据。'); });
 </script>

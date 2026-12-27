@@ -202,7 +202,11 @@ async function aiChatJs(messages, onStatus) {
     + '收费不明/资格不清/无法核实的必须标 verify_status=存疑 并在 notes 说明。同名同截止去重。'
     + '字段落库：费用→fee，报名方式→signup_method，报名页→signup_url，其余→同名参数。';
   let msgs = [{ role: 'system', content: sys }, ...messages.slice(-20)];
-  const tools = aiToolDefsJs();
+  const tools = aiToolDefsJs().filter(t => cfg.web_search !== false || t.function.name !== 'fetch_page');
+  if (cfg.web_search === true && cfg.provider !== 'glm') {
+    tools.push({ type: 'function', function: { name: 'search_web', description: '按关键词联网查找公开比赛信息',
+      parameters: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] } } });
+  }
   const trace = [];
   const LABELS = { list_competitions: '查询比赛', get_stats: '统计日程', add_competition: '写入比赛',
     update_competition: '更新比赛', delete_competition: '删除比赛', list_awards: '查询获奖',
@@ -223,7 +227,10 @@ async function aiChatJs(messages, onStatus) {
       try { args = JSON.parse(fn.arguments || '{}'); } catch (e) {}
       say(LABELS[fn.name] || (fn.name + '…'));
       let result;
-      try { result = await aiExecToolJs(fn.name, args); }
+      try {
+        if (!tools.some(tool => tool.function.name === fn.name)) throw new Error('本轮未启用此工具');
+        result = await aiExecToolJs(fn.name, args);
+      }
       catch (e) { result = { error: e.message }; }
       trace.push({ tool: fn.name, args });
       msgs.push({ role: 'tool', tool_call_id: tc.id || '', content: JSON.stringify(result) });

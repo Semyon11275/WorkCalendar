@@ -32,20 +32,19 @@ class StatusBadge extends StatelessWidget {
 }
 
 class CountdownBadge extends StatelessWidget {
-  const CountdownBadge({super.key, required this.comp, this.official = false});
+  const CountdownBadge({super.key, required this.comp});
   final Competition comp;
-  final bool official;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final days = official ? comp.officialCountdown() : comp.countdown();
-    final color = official
-        ? scheme.onSurfaceVariant
-        : AppTheme.countdownColor(days, scheme);
-    final text = days == 0 ? '今天' : (days > 0 ? '剩 $days 天' : '已过 ${-days} 天');
+    final days = comp.countdown();
+    final color = AppTheme.countdownColor(days, scheme);
+    final text = days == 0
+        ? '今天截止'
+        : (days > 0 ? '剩 $days 天' : '已截止 ${-days} 天');
     return Text(
-      '$text · ${official ? "官方截止" : "临期线"}',
+      text,
       style: TextStyle(fontSize: 12, color: color, fontWeight: FontWeight.w600),
     );
   }
@@ -237,10 +236,9 @@ void appToast(String message, {bool error = false}) {
   final ms = appMessengerKey.currentState;
   if (ms == null) return;
   ms.clearSnackBars();
-  ms.showSnackBar(SnackBar(
-    content: Text(message),
-    duration: const Duration(seconds: 3),
-  ));
+  ms.showSnackBar(
+    SnackBar(content: Text(message), duration: const Duration(seconds: 3)),
+  );
 }
 
 void showSnack(BuildContext context, String message, {bool error = false}) {
@@ -249,5 +247,35 @@ void showSnack(BuildContext context, String message, {bool error = false}) {
       content: Text(message),
       backgroundColor: error ? Theme.of(context).colorScheme.error : null,
     ),
+  );
+}
+
+/// Compact phones and large type need the full line for a date and its clear action.
+class ResponsiveFieldPair extends StatelessWidget {
+  const ResponsiveFieldPair({super.key,required this.children});
+  final List<Widget> children;
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) {
+      final last = Row(
+        children: [
+          Expanded(child: children[1]),
+          ...children.skip(2),
+        ],
+      );
+      if (box.maxWidth < 272 + MediaQuery.textScalerOf(context).scale(186)) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [children.first, const SizedBox(height: 12), last],
+        );
+      }
+      return Row(
+        children: [
+          Expanded(child: children.first),
+          const SizedBox(width: 12),
+          Expanded(child: last),
+        ],
+      );
+    },
   );
 }

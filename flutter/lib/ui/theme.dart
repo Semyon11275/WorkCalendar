@@ -34,6 +34,8 @@ class DesignTokens {
     'Noto Sans SC',
     'PingFang SC',
     'Microsoft YaHei',
+    'Segoe UI',
+    'SourceHanSerifCN',
   ];
 
   /// mono 数字/标签字体链。
@@ -46,7 +48,7 @@ class DesignTokens {
     double spacing = 0.3,
   }) {
     return TextStyle(
-      fontFamily: 'Microsoft YaHei',
+      fontFamily: 'Segoe UI',
       fontFamilyFallback: sansFallback,
       fontFeatures: const [FontFeature.tabularFigures()],
       fontSize: size,
@@ -312,7 +314,6 @@ class AppTheme {
       case 'done':
         return dark ? DesignTokens.ok : const Color(0xFF4E7A54);
       case 'overdue':
-      case 'past_suggested':
       case 'not_started':
       case 'abandoned':
       default:
@@ -326,7 +327,6 @@ class AppTheme {
       case 'urgent':
         return (scheme.tertiaryContainer, scheme.onTertiaryContainer);
       case 'overdue':
-      case 'past_suggested':
         return (scheme.surfaceContainerHighest, scheme.onSurfaceVariant);
       case 'submitted':
       case 'done':

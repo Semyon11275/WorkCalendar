@@ -15,6 +15,7 @@ android {
 
     defaultConfig {
         applicationId = "com.mech.workcalendar"
+        ndk { abiFilters.clear(); abiFilters.add("arm64-v8a") }
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
@@ -25,7 +26,7 @@ android {
     productFlavors {
         create("preview") {
             dimension = "distribution"
-            applicationIdSuffix = ".preview"
+            applicationIdSuffix = ".preview7"
         }
     }
     buildTypes {
@@ -38,3 +39,4 @@ android {
 tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile>().configureEach {
     compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
 }
+

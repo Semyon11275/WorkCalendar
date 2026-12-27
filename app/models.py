@@ -42,7 +42,8 @@ _FW_DST = ("ABCDEFGHIJKLMNOPQRSTUVWXYZ"
            "():,.!?;"     # （）：，。！？；
            "''\"\"")      # ‘’“”
 _FULLWIDTH_TRANS = str.maketrans(_FW_SRC, _FW_DST)
-assert len(_FW_SRC) == len(_FW_DST) == 75
+if len(_FW_SRC) != 75 or len(_FW_DST) != 75:
+    raise RuntimeError("全角转换表长度错误")
 
 
 class ValidationError(Exception):
@@ -248,7 +249,7 @@ class Competition:
                  "signup_end", "deadline_note", "requirements", "deliverables",
                  "submission", "format", "tags", "status_override", "reminder_days",
                  "notes", "source", "source_url", "created_at", "updated_at"}
-        extra = {k: v for k, v in data.items() if k not in known}
+        extra = {k: v for k, v in data.items() if k not in known and k not in {"force_update", "update_existing"}}
 
         return cls(
             id=str(data.get("id") or make_id(name, deadline)),
@@ -366,7 +367,7 @@ class Award:
         known = {"id", "name", "level", "award_rank", "is_first_author", "role",
                  "competition", "award_date", "certificate_files", "notes",
                  "source", "source_url", "created_at", "updated_at"}
-        extra = {k: v for k, v in data.items() if k not in known}
+        extra = {k: v for k, v in data.items() if k not in known and k not in {"force_update", "update_existing"}}
         return cls(
             id=str(data.get("id") or make_award_id(name, award_date)),
             name=name, level=level,

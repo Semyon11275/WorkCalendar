@@ -35,8 +35,25 @@ class _AwardEditPageState extends ConsumerState<AwardEditPage> {
   final _formKey = GlobalKey<FormState>();
   String _initialSnapshot = '';
   bool _bypassPop = false;
+  final _pending = <XFile>[];
+  final _removed = <String>{};
+  bool _writing = false;
+  Future<void> _runWrite(Future<void> Function() task) async {
+    if (_writing) return;
+    setState(() => _writing = true);
+    try {
+      await task();
+    } catch (e) {
+      if (mounted) appToast('操作未完成，请核对记录和凭证：$e', error: true);
+    } finally {
+      if (mounted) setState(() => _writing = false);
+    }
+  }
 
-  bool get _dirty => _snapshot() != _initialSnapshot;
+  bool get _dirty =>
+      _pending.isNotEmpty ||
+      _removed.isNotEmpty ||
+      _snapshot() != _initialSnapshot;
 
   String _snapshot() => [
     _name.text,
@@ -92,77 +109,58 @@ class _AwardEditPageState extends ConsumerState<AwardEditPage> {
       label: '图片/PDF',
       extensions: ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'pdf'],
     );
-    List<XFile> files;
-    try {
-      files = await openFiles(acceptedTypeGroups: [typeGroup]);
-    } on Exception {
-      return;
-    }
-    if (files.isEmpty) return;
-    final a = widget.existing;
-    final repo = ref.read(repositoryProvider);
-    final lib = ref.read(libraryProvider.notifier);
-    if (a == null) {
-      // 新建场景：先建记录再挂凭证
-      final created = await _createAward();
-      if (created == null) return;
-      for (final f in files) {
-        final saved = await repo.certs.save(f.name, await f.readAsBytes());
-        await lib.attachCerts(created.id, [saved]);
-      }
-      appToast('已添加获奖并挂上凭证');
-      if (mounted) _leave();
-      return;
-    }
-    final added = <String>[];
-    for (final f in files) {
-      final saved = await repo.certs.save(f.name, await f.readAsBytes());
-      added.add(saved);
-    }
-    await lib.attachCerts(a.id, added);
-    if (mounted) showSnack(context, '已添加 ${added.length} 个凭证');
-  }
-
-  Future<Award?> _createAward() async {
-    if (!_formKey.currentState!.validate()) return null;
-    final a = Award(
-      id: makeAwardId(_name.text.trim(), _date),
-      name: _name.text.trim(),
-      level: _level,
-      awardRank: _rank.text.trim(),
-      isFirstAuthor: _first,
-      role: _role.text.trim(),
-      competition: _competition.text.trim(),
-      awardDate: _date,
-      notes: _notes.text.trim(),
-      source: 'manual',
-    );
-    await ref.read(libraryProvider.notifier).saveAward(a);
-    return a;
+    final files = await openFiles(acceptedTypeGroups: [typeGroup]);
+    if (mounted && files.isNotEmpty) setState(() => _pending.addAll(files));
   }
 
   Future<void> _save() async {
-    final a = widget.existing ?? await _createAward();
-    if (widget.existing != null) {
-      if (!_formKey.currentState!.validate()) return;
-      a!.name = _name.text.trim();
-      a.level = _level;
-      a.awardRank = _rank.text.trim();
-      a.isFirstAuthor = _first;
-      a.role = _role.text.trim();
-      a.competition = _competition.text.trim();
-      a.awardDate = _date;
-      a.notes = _notes.text.trim();
-      await ref.read(libraryProvider.notifier).saveAward(a);
+    if (!_formKey.currentState!.validate() || _name.text.trim().isEmpty) {
+      appToast('奖项名称必填', error: true);
+      return;
     }
-    appToast('已保存「${_name.text.trim()}」');
+    final repo = ref.read(repositoryProvider);
+    final existing = widget.existing;
+    final a =
+        existing?.copyWith() ??
+        Award(id: newRecordId('a'), name: _name.text.trim(), source: 'manual');
+    if (existing != null &&
+        repo.getAward(existing.id)?.updatedAt != existing.updatedAt) {
+      showSnack(context, '记录已修改或删除，请重新打开', error: true);
+      return;
+    }
+    a.name = _name.text.trim();
+    a.level = _level;
+    a.awardRank = _rank.text.trim();
+    a.isFirstAuthor = _first;
+    a.role = _role.text.trim();
+    a.competition = _competition.text.trim();
+    a.awardDate = _date;
+    a.notes = _notes.text.trim();
+    final names = a.certificateFiles
+        .where((name) => !_removed.contains(name))
+        .toList();
+    for (final f in _pending) {
+      names.add(await repo.certs.save(f.name, await f.readAsBytes()));
+      if (!mounted) return;
+    }
+    if (existing != null &&
+        repo.getAward(existing.id)?.updatedAt != existing.updatedAt) {
+      throw StateError('记录已修改或删除，请重新打开');
+    }
+    a.certificateFiles = names;
+    await ref.read(libraryProvider.notifier).saveAward(a);
+    appToast('已保存「${a.name}」');
     if (mounted) _leave();
   }
 
   @override
   Widget build(BuildContext context) {
     final isNew = widget.existing == null;
-    final certs = widget.existing?.certificateFiles ?? const <String>[];
+    final current = widget.existing == null
+        ? null
+        : ref.watch(repositoryProvider).getAward(widget.existing!.id);
+    final original = current?.certificateFiles ?? const <String>[];
+    final certs = original.where((name) => !_removed.contains(name));
     final compNames = ref
         .watch(libraryProvider)
         .comps
@@ -191,7 +189,9 @@ class _AwardEditPageState extends ConsumerState<AwardEditPage> {
           title: Row(
             children: [
               Text(isNew ? '添加获奖' : '编辑获奖'),
-              if (_dirty) ...[
+              if (_dirty &&
+                  MediaQuery.sizeOf(context).width >=
+                      360 * MediaQuery.textScalerOf(context).scale(1)) ...[
                 const SizedBox(width: 10),
                 Container(
                   padding: const EdgeInsets.symmetric(
@@ -216,7 +216,7 @@ class _AwardEditPageState extends ConsumerState<AwardEditPage> {
           child: Row(
             children: [
               OutlinedButton(
-                onPressed: _leave,
+                onPressed: _writing ? null : _leave,
                 style: OutlinedButton.styleFrom(
                   minimumSize: const Size(88, 48),
                 ),
@@ -225,7 +225,7 @@ class _AwardEditPageState extends ConsumerState<AwardEditPage> {
               const SizedBox(width: 12),
               Expanded(
                 child: FilledButton.icon(
-                  onPressed: _save,
+                  onPressed: _writing ? null : () => _runWrite(_save),
                   icon: const Icon(Icons.save_outlined),
                   label: const Text('保存'),
                   style: FilledButton.styleFrom(
@@ -253,53 +253,44 @@ class _AwardEditPageState extends ConsumerState<AwardEditPage> {
                     (v == null || v.trim().isEmpty) ? '名称必填' : null,
               ),
               const SizedBox(height: 12),
-              Row(
+              ResponsiveFieldPair(
                 children: [
-                  Expanded(
-                    child: DropdownButtonFormField<String>(
-                      initialValue: _level,
-                      decoration: const InputDecoration(
-                        labelText: '级别',
-                        border: OutlineInputBorder(),
-                      ),
-                      items: [
-                        for (final l in validAwardLevels)
-                          DropdownMenuItem(value: l, child: Text(l)),
-                      ],
-                      onChanged: (v) => setState(() => _level = v ?? '校级'),
+                  DropdownButtonFormField<String>(
+                    initialValue: _level,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: '级别',
+                      border: OutlineInputBorder(),
                     ),
+                    items: [
+                      for (final l in validAwardLevels)
+                        DropdownMenuItem(value: l, child: Text(l)),
+                    ],
+                    onChanged: (v) => setState(() => _level = v ?? '校级'),
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: TextFormField(
-                      controller: _rank,
-                      decoration: const InputDecoration(
-                        labelText: '奖项等级',
-                        hintText: '一等奖 / 金奖 / …',
-                        border: OutlineInputBorder(),
-                      ),
+                  TextFormField(
+                    controller: _rank,
+                    decoration: const InputDecoration(
+                      labelText: '奖项等级',
+                      hintText: '一等奖 / 金奖 / …',
+                      border: OutlineInputBorder(),
                     ),
                   ),
                 ],
               ),
               const SizedBox(height: 12),
-              Row(
+              ResponsiveFieldPair(
                 children: [
-                  Expanded(
-                    child: _AwardDateField(
-                      value: _date,
-                      onPick: (d) => setState(() => _date = d),
-                    ),
+                  _AwardDateField(
+                    value: _date,
+                    onPick: (d) => setState(() => _date = d),
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: TextFormField(
-                      controller: _role,
-                      decoration: const InputDecoration(
-                        labelText: '角色',
-                        hintText: '一作 / 队长 / 参与…',
-                        border: OutlineInputBorder(),
-                      ),
+                  TextFormField(
+                    controller: _role,
+                    decoration: const InputDecoration(
+                      labelText: '角色',
+                      hintText: '一作 / 队长 / 参与…',
+                      border: OutlineInputBorder(),
                     ),
                   ),
                 ],
@@ -344,13 +335,29 @@ class _AwardEditPageState extends ConsumerState<AwardEditPage> {
                   Text('凭证', style: Theme.of(context).textTheme.titleMedium),
                   const Spacer(),
                   TextButton.icon(
-                    onPressed: _attachCerts,
+                    onPressed: _writing ? null : () => _runWrite(_attachCerts),
                     icon: const Icon(Icons.attach_file),
                     label: const Text('添加凭证'),
                   ),
                 ],
               ),
-              if (certs.isEmpty)
+              for (final file in _pending)
+                ListTile(
+                  title: Text(
+                    file.name,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  subtitle: const Text('保存后添加'),
+                  trailing: IconButton(
+                    tooltip: '取消添加',
+                    icon: const Icon(Icons.close),
+                    onPressed: _writing
+                        ? null
+                        : () => setState(() => _pending.remove(file)),
+                  ),
+                ),
+              if (certs.isEmpty && _pending.isEmpty)
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 8),
                   child: Text(
@@ -381,27 +388,26 @@ class _AwardEditPageState extends ConsumerState<AwardEditPage> {
                             context,
                             CertificateViewerPage.route(
                               awardId: widget.existing!.id,
-                              initialIndex: widget.existing!.certificateFiles
-                                  .indexOf(f),
+                              initialIndex: original.indexOf(f),
                             ),
                           ),
                         ),
                         IconButton(
                           tooltip: '移除引用',
                           icon: const Icon(Icons.link_off),
-                          onPressed: () async {
-                            final ok = await confirmDialog(
-                              context,
-                              '移除凭证引用',
-                              '从该获奖记录移除「$f」？文件本体不会被删除。',
-                              okText: '移除',
-                            );
-                            if (ok == true) {
-                              await ref
-                                  .read(libraryProvider.notifier)
-                                  .removeCert(widget.existing!.id, f);
-                            }
-                          },
+                          onPressed: _writing
+                              ? null
+                              : () async {
+                                  final ok = await confirmDialog(
+                                    context,
+                                    '移除凭证引用',
+                                    '从该获奖记录移除「$f」？文件本体不会被删除。',
+                                    okText: '移除',
+                                  );
+                                  if (ok == true && mounted) {
+                                    setState(() => _removed.add(f));
+                                  }
+                                },
                         ),
                       ],
                     ),
@@ -440,8 +446,18 @@ class _AwardDateField extends StatelessWidget {
           final picked = await showDatePicker(
             context: context,
             initialDate: value ?? now,
-            firstDate: DateTime(now.year - 30),
-            lastDate: DateTime(now.year + 1),
+            firstDate: DateTime(
+              value != null && value!.year < now.year - 30
+                  ? value!.year
+                  : now.year - 30,
+            ),
+            lastDate: DateTime(
+              value != null && value!.year > now.year + 1
+                  ? value!.year
+                  : now.year + 1,
+              12,
+              31,
+            ),
           );
           if (picked != null) onPick(picked);
         },
@@ -449,7 +465,12 @@ class _AwardDateField extends StatelessWidget {
           children: [
             Icon(Icons.calendar_today, size: 16, color: scheme.primary),
             const SizedBox(width: 8),
-            Text(value == null ? '选择日期' : dateIso(value)!),
+            Flexible(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(value == null ? '选择日期' : dateIso(value)!),
+              ),
+            ),
           ],
         ),
       ),

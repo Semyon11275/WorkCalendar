@@ -156,8 +156,8 @@ def run_gui(store: Store, api: ApiServer, port: int) -> int:
     """GUI 模式：单实例锁 → 启动服务 → 打开 pywebview 窗口。"""
     # 单实例锁：固定端口被占 → 已有实例在跑
     if api.try_bind() is False:
-        print("检测到已有实例在运行，本窗口退出（请查看原窗口）", file=sys.stderr)
-        return 0
+        print(f"端口 {port} 已被占用，请检查已有窗口或用 --port 指定其他端口", file=sys.stderr)
+        return 1
     store.start()
     actual_port = api.start()
     with open(store.agent_port_path, "w", encoding="utf-8") as f:
@@ -169,7 +169,7 @@ def run_gui(store: Store, api: ApiServer, port: int) -> int:
     # 每日首次启动自动备份
     today = date.today().isoformat()
     backups = os.listdir(store.backup_dir) if os.path.isdir(store.backup_dir) else []
-    if not any(today in b for b in backups):
+    if not any(b.startswith("competitions_" + today.replace("-", "")) for b in backups):
         store.backup_now()
 
     # 文件监听 → 导入回调（导入后刷新前端由 pywebview js_api 通知）
@@ -229,13 +229,13 @@ def main(argv: Optional[list] = None) -> int:
     parser.add_argument("--import-awards", dest="awards_path", metavar="FILE",
                         help="无头导入获奖记录：导入获奖 JSON 后退出（Agent/脚本用）")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT,
-                        help=f"固定端口（默认 {DEFAULT_PORT}，被占用自动回退随机端口）")
+                        help=f"固定端口（默认 {DEFAULT_PORT}，被占用时退出）")
     parser.add_argument("--data-dir", default=None, help="数据目录（默认 data/）")
     args = parser.parse_args(argv)
 
     data_dir = args.data_dir or data_dir_default()
-    store = Store(data_dir)
     try:
+        store = Store(data_dir)
         load_report = store.load()
         if load_report.get("recovered"):
             print("提示：数据文件损坏，已自动从最近备份恢复", file=sys.stderr)

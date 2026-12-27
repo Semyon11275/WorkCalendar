@@ -18,7 +18,7 @@ $resultFile = Join-Path $work 'result.json'
 function Safe-Relative([string]$rel) {
   if (!$rel -or $rel.Contains('\') -or $rel.Contains(':') -or $rel.StartsWith('/') -or $rel -match '(^|/)\.\.?(/|$)' -or $rel -match '[<>"|?*]' -or $rel -match '[. ]($|/)') { throw "Unsafe package path: $rel" }
   $top = ($rel -split '/')[0]
-  if ($top -notmatch '^(workcalendar\.exe|flutter_windows\.dll|dartjni\.dll|file_selector_windows_plugin\.dll|data|LICENSE|THIRD_PARTY_NOTICES\.md)$') { throw "Protected or unknown top-level path: $rel" }
+  if ($top -notmatch '^(workcalendar\.exe|flutter_windows\.dll|sqlite3\.dll|dartjni\.dll|file_selector_windows_plugin\.dll|data|LICENSE|THIRD_PARTY_NOTICES\.md)$') { throw "Protected or unknown top-level path: $rel" }
   if ($top -eq 'data' -and $rel -notmatch '^data/(flutter_assets/|app\.so$|icudtl\.dat$)') { throw 'Not Flutter runtime data' }
   if ($rel -match '(^|/)(userdata|models)(/|$)' -or $rel -match '\.(pigeon|library)(/|$)') { throw "User data in package: $rel" }
   return $rel

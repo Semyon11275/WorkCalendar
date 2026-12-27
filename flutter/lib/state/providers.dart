@@ -17,7 +17,8 @@ import '../domain/stats.dart';
 
 /// 在 main() 中 override：启动时打开仓库后注入。
 final repositoryProvider = Provider<WcRepository>(
-    (ref) => throw UnimplementedError('repositoryProvider 必须在启动时 override'));
+  (ref) => throw UnimplementedError('repositoryProvider 必须在启动时 override'),
+);
 
 /// 默认数据目录，按优先级：
 /// 1) 环境变量 WC_DATA_DIR 显式指定；
@@ -46,7 +47,7 @@ Future<String> defaultDataDir() async {
   if (Platform.isAndroid || Platform.isIOS) {
     return p.join(support.path, 'data');
   }
-  return p.join(support.path, 'WorkCalendar');
+  return p.join(support.path, 'WorkCalendar-Preview7');
 }
 
 /// Android 上旧 0.5.0 的 wc_data 目录（Capacitor DATA = files 目录），
@@ -79,7 +80,11 @@ class LibraryNotifier extends Notifier<LibraryState> {
     final repo = ref.watch(repositoryProvider);
     final comps = repo.allComps();
     return LibraryState(
-        comps, repo.allAwards(), computeStats(comps), computeAwardStats(repo.allAwards()));
+      comps,
+      repo.allAwards(),
+      computeStats(comps),
+      computeAwardStats(repo.allAwards()),
+    );
   }
 
   WcRepository get _repo => ref.read(repositoryProvider);
@@ -87,7 +92,11 @@ class LibraryNotifier extends Notifier<LibraryState> {
   Future<void> _refresh() async {
     final comps = _repo.allComps();
     state = LibraryState(
-        comps, _repo.allAwards(), computeStats(comps), computeAwardStats(_repo.allAwards()));
+      comps,
+      _repo.allAwards(),
+      computeStats(comps),
+      computeAwardStats(_repo.allAwards()),
+    );
   }
 
   Future<void> saveComp(Competition c) async {
@@ -110,16 +119,28 @@ class LibraryNotifier extends Notifier<LibraryState> {
     await _refresh();
   }
 
-  Future<ImportRecordReport> applyBundle(ImportBundle bundle,
-      {bool updateExisting = true,
-      void Function(ImportStage stage, int current, int total)? onProgress}) async {
+  Future<ImportRecordReport> applyBundle(
+    ImportBundle bundle, {
+    bool updateExisting = true,
+    String? reviewedSnapshot,
+    void Function(ImportStage stage, int current, int total)? onProgress,
+  }) async {
     final report = await _repo.applyImport(
       compRecords: bundle.comps,
       awardRecords: bundle.awards,
       certificates: bundle.certificates,
+      files: bundle.files,
       updateExisting: updateExisting,
+      reviewedSnapshot:reviewedSnapshot,
       onProgress: onProgress,
     );
+    if(report.errors.isEmpty && report.added+report.updated>0){
+      final recent=readAppSettings(_repo)['recent_imports'];
+      await writeAppSetting(_repo,'recent_imports',[
+        {'date':DateTime.now().toIso8601String(),'added':report.added,'updated':report.updated,'files':report.certsImported},
+        if(recent is List)...recent.take(4),
+      ]);
+    }
     await _refresh();
     return report;
   }
@@ -151,14 +172,15 @@ class LibraryNotifier extends Notifier<LibraryState> {
   }
 }
 
-final libraryProvider =
-    NotifierProvider<LibraryNotifier, LibraryState>(LibraryNotifier.new);
+final libraryProvider = NotifierProvider<LibraryNotifier, LibraryState>(
+  LibraryNotifier.new,
+);
 
 // -----------------------------------------------------------------------------
 // 比赛筛选/搜索/排序
 // -----------------------------------------------------------------------------
 
-enum CompSort { deadline, suggested, updatedDesc, name }
+enum CompSort { deadline, updatedDesc, name }
 
 class CompsFilter {
   CompsFilter({
@@ -166,7 +188,7 @@ class CompsFilter {
     this.statuses = const {},
     this.categories = const {},
     this.showStale = false,
-    this.sort = CompSort.suggested,
+    this.sort = CompSort.deadline,
   });
 
   final String keyword;
@@ -176,7 +198,10 @@ class CompsFilter {
   final CompSort sort;
 
   bool get hasFilter =>
-      keyword.isNotEmpty || statuses.isNotEmpty || categories.isNotEmpty || showStale;
+      keyword.isNotEmpty ||
+      statuses.isNotEmpty ||
+      categories.isNotEmpty ||
+      showStale;
 
   CompsFilter copyWith({
     String? keyword,
@@ -184,13 +209,13 @@ class CompsFilter {
     Set<String>? categories,
     bool? showStale,
     CompSort? sort,
-  }) =>
-      CompsFilter(
-          keyword: keyword ?? this.keyword,
-          statuses: statuses ?? this.statuses,
-          categories: categories ?? this.categories,
-          showStale: showStale ?? this.showStale,
-          sort: sort ?? this.sort);
+  }) => CompsFilter(
+    keyword: keyword ?? this.keyword,
+    statuses: statuses ?? this.statuses,
+    categories: categories ?? this.categories,
+    showStale: showStale ?? this.showStale,
+    sort: sort ?? this.sort,
+  );
 }
 
 class CompsFilterNotifier extends Notifier<CompsFilter> {
@@ -200,8 +225,9 @@ class CompsFilterNotifier extends Notifier<CompsFilter> {
   void update(CompsFilter f) => state = f;
 }
 
-final compsFilterProvider =
-    NotifierProvider<CompsFilterNotifier, CompsFilter>(CompsFilterNotifier.new);
+final compsFilterProvider = NotifierProvider<CompsFilterNotifier, CompsFilter>(
+  CompsFilterNotifier.new,
+);
 
 /// 应用筛选与过期隐藏后的可见比赛（导出/备份不经过这里）。
 /// 过期隐藏仅对「无任何筛选」的默认列表生效——关键词搜索或点任何状态
@@ -210,7 +236,8 @@ final visibleCompsProvider = Provider<List<Competition>>((ref) {
   final lib = ref.watch(libraryProvider);
   final f = ref.watch(compsFilterProvider);
   final kw = f.keyword.trim().toLowerCase();
-  final filtering = kw.isNotEmpty || f.statuses.isNotEmpty || f.categories.isNotEmpty;
+  final filtering =
+      kw.isNotEmpty || f.statuses.isNotEmpty || f.categories.isNotEmpty;
   Iterable<Competition> out = lib.comps;
   if (!f.showStale && !filtering) {
     out = out.where((c) => !c.isStaleHidden());
@@ -222,19 +249,22 @@ final visibleCompsProvider = Provider<List<Competition>>((ref) {
     out = out.where((c) => competitionDirections(c).any(f.categories.contains));
   }
   if (kw.isNotEmpty) {
-    out = out.where((c) =>
-        c.name.toLowerCase().contains(kw) ||
-        c.notes.toLowerCase().contains(kw) ||
-        c.category.toLowerCase().contains(kw) ||
-        c.organizer.toLowerCase().contains(kw) ||
-        c.tags.any((t) => '$t'.toLowerCase().contains(kw)));
+    out = out.where(
+      (c) =>
+          c.name.toLowerCase().contains(kw) ||
+          c.notes.toLowerCase().contains(kw) ||
+          c.category.toLowerCase().contains(kw) ||
+          c.organizer.toLowerCase().contains(kw) ||
+          c.tags.any((t) => '$t'.toLowerCase().contains(kw)),
+    );
   }
   final list = out.toList();
   switch (f.sort) {
     case CompSort.deadline:
-      list.sort((a, b) => a.deadline.compareTo(b.deadline));
-    case CompSort.suggested:
-      list.sort((a, b) => a.effectiveSuggested().compareTo(b.effectiveSuggested()));
+      list.sort((a, b) {
+        final order = a.deadline.compareTo(b.deadline);
+        return order == 0 ? a.name.compareTo(b.name) : order;
+      });
     case CompSort.updatedDesc:
       list.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
     case CompSort.name:
@@ -256,15 +286,27 @@ final staleHiddenCountProvider = Provider<int>((ref) {
 class AwardGroupingNotifier extends Notifier<AwardGrouping> {
   @override
   AwardGrouping build() {
-    final saved = readAppSettings(ref.watch(repositoryProvider))['award_grouping'];
-    return AwardGrouping.values.where((v) => v.name == saved).firstOrNull ?? AwardGrouping.competition;
+    final saved = readAppSettings(
+      ref.watch(repositoryProvider),
+    )['award_grouping'];
+    return AwardGrouping.values.where((v) => v.name == saved).firstOrNull ??
+        AwardGrouping.competition;
   }
+
   Future<void> select(AwardGrouping value) async {
     state = value;
-    await writeAppSetting(ref.read(repositoryProvider), 'award_grouping', value.name);
+    await writeAppSetting(
+      ref.read(repositoryProvider),
+      'award_grouping',
+      value.name,
+    );
   }
 }
-final awardGroupingProvider = NotifierProvider<AwardGroupingNotifier, AwardGrouping>(AwardGroupingNotifier.new);
+
+final awardGroupingProvider =
+    NotifierProvider<AwardGroupingNotifier, AwardGrouping>(
+      AwardGroupingNotifier.new,
+    );
 
 class AwardFilter {
   AwardFilter({this.keyword = '', this.level = '', this.firstOnly = false});
@@ -276,9 +318,10 @@ class AwardFilter {
 
   AwardFilter copyWith({String? keyword, String? level, bool? firstOnly}) =>
       AwardFilter(
-          keyword: keyword ?? this.keyword,
-          level: level ?? this.level,
-          firstOnly: firstOnly ?? this.firstOnly);
+        keyword: keyword ?? this.keyword,
+        level: level ?? this.level,
+        firstOnly: firstOnly ?? this.firstOnly,
+      );
 }
 
 class AwardFilterNotifier extends Notifier<AwardFilter> {
@@ -288,11 +331,14 @@ class AwardFilterNotifier extends Notifier<AwardFilter> {
   void update(AwardFilter f) => state = f;
 }
 
-final awardFilterProvider =
-    NotifierProvider<AwardFilterNotifier, AwardFilter>(AwardFilterNotifier.new);
+final awardFilterProvider = NotifierProvider<AwardFilterNotifier, AwardFilter>(
+  AwardFilterNotifier.new,
+);
 
 /// 按关联比赛分组（旧版规则：competition 文本分组，空为「其他」，按组内条数降序）。
-final groupedAwardsProvider = Provider<List<MapEntry<String, List<Award>>>>((ref) {
+final groupedAwardsProvider = Provider<List<MapEntry<String, List<Award>>>>((
+  ref,
+) {
   final lib = ref.watch(libraryProvider);
   final f = ref.watch(awardFilterProvider);
   final kw = f.keyword.trim().toLowerCase();
@@ -301,16 +347,20 @@ final groupedAwardsProvider = Provider<List<MapEntry<String, List<Award>>>>((ref
   if (f.firstOnly) list = list.where((a) => a.isFirstAuthor).toList();
   if (kw.isNotEmpty) {
     list = list
-        .where((a) =>
-            a.name.toLowerCase().contains(kw) ||
-            a.competition.toLowerCase().contains(kw) ||
-            a.notes.toLowerCase().contains(kw) ||
-            a.awardRank.toLowerCase().contains(kw))
+        .where(
+          (a) =>
+              a.name.toLowerCase().contains(kw) ||
+              a.competition.toLowerCase().contains(kw) ||
+              a.notes.toLowerCase().contains(kw) ||
+              a.awardRank.toLowerCase().contains(kw),
+        )
         .toList();
   }
   final groups = <String, List<Award>>{};
   for (final a in list) {
-    groups.putIfAbsent(awardGroup(a, ref.watch(awardGroupingProvider)), () => []).add(a);
+    groups
+        .putIfAbsent(awardGroup(a, ref.watch(awardGroupingProvider)), () => [])
+        .add(a);
   }
   final keys = groups.keys.toList()
     ..sort((x, y) => groups[y]!.length.compareTo(groups[x]!.length));
@@ -335,12 +385,18 @@ Map<String, dynamic> readAppSettings(WcRepository repo) {
 }
 
 Future<void> writeAppSetting(
-    WcRepository repo, String key, Object? value) async {
+  WcRepository repo,
+  String key,
+  Object? value,
+) async {
   try {
-    final m = readAppSettings(repo)
-      ..[key] = value;
-    final f = File(p.join(repo.dataDir, 'settings.json'));
-    await f.writeAsString(jsonEncode(m), flush: true);
+    await repo.withFiles(() async {
+      final m = readAppSettings(repo)..[key] = value;
+      final f = File(p.join(repo.dataDir, 'settings.json'));
+      final tmp = File('${f.path}.tmp');
+      await tmp.writeAsString(jsonEncode(m), flush: true);
+      await tmp.rename(f.path);
+    });
   } on Exception {
     // 写入失败不影响运行
   }
@@ -349,19 +405,26 @@ Future<void> writeAppSetting(
 class ThemeModeNotifier extends Notifier<ThemeMode> {
   @override
   ThemeMode build() {
-    final v = int.tryParse('${readAppSettings(ref.watch(repositoryProvider))['theme_mode']}');
+    final v = int.tryParse(
+      '${readAppSettings(ref.watch(repositoryProvider))['theme_mode']}',
+    );
     if (v != null) return ThemeMode.values[v.clamp(0, 2)];
     return ThemeMode.system;
   }
 
   Future<void> set(ThemeMode mode) async {
     state = mode;
-    await writeAppSetting(ref.read(repositoryProvider), 'theme_mode', mode.index);
+    await writeAppSetting(
+      ref.read(repositoryProvider),
+      'theme_mode',
+      mode.index,
+    );
   }
 }
 
-final themeModeProvider =
-    NotifierProvider<ThemeModeNotifier, ThemeMode>(ThemeModeNotifier.new);
+final themeModeProvider = NotifierProvider<ThemeModeNotifier, ThemeMode>(
+  ThemeModeNotifier.new,
+);
 
 // -----------------------------------------------------------------------------
 // 界面模式：design（新设计稿体系）| legacy（旧版界面 0.4.2 wenku8 完整还原）
@@ -372,7 +435,7 @@ class UiModeNotifier extends Notifier<String> {
   @override
   String build() {
     final v = readAppSettings(ref.watch(repositoryProvider))['ui_mode'];
-    return v == 'legacy' ? 'legacy' : 'design';
+    return v == 'design' ? 'design' : 'legacy';
   }
 
   Future<void> set(String mode) async {
@@ -381,7 +444,9 @@ class UiModeNotifier extends Notifier<String> {
   }
 }
 
-final uiModeProvider = NotifierProvider<UiModeNotifier, String>(UiModeNotifier.new);
+final uiModeProvider = NotifierProvider<UiModeNotifier, String>(
+  UiModeNotifier.new,
+);
 
 /// 旧版界面自身的深浅色开关（原版 header 右上角切换按钮）。
 class LegacyDarkNotifier extends Notifier<bool> {
@@ -397,8 +462,9 @@ class LegacyDarkNotifier extends Notifier<bool> {
   }
 }
 
-final legacyDarkProvider =
-    NotifierProvider<LegacyDarkNotifier, bool>(LegacyDarkNotifier.new);
+final legacyDarkProvider = NotifierProvider<LegacyDarkNotifier, bool>(
+  LegacyDarkNotifier.new,
+);
 
 /// 旧版界面：桌面宠物开关。
 class LegacyPetNotifier extends Notifier<bool> {
@@ -414,8 +480,9 @@ class LegacyPetNotifier extends Notifier<bool> {
   }
 }
 
-final legacyPetProvider =
-    NotifierProvider<LegacyPetNotifier, bool>(LegacyPetNotifier.new);
+final legacyPetProvider = NotifierProvider<LegacyPetNotifier, bool>(
+  LegacyPetNotifier.new,
+);
 
 /// 旧版界面：壁纸刷新信号（壁纸文件存在即显示）。
 class LegacyWallpaperNotifier extends Notifier<int> {
@@ -431,8 +498,9 @@ class LegacyWallpaperNotifier extends Notifier<int> {
   }
 }
 
-final legacyWallpaperProvider =
-    NotifierProvider<LegacyWallpaperNotifier, int>(LegacyWallpaperNotifier.new);
+final legacyWallpaperProvider = NotifierProvider<LegacyWallpaperNotifier, int>(
+  LegacyWallpaperNotifier.new,
+);
 
 // -----------------------------------------------------------------------------
 // 外观：皮肤种子色 / 思源宋体 / 减少动效（对齐 0.5.0 的 wenku8 主题体系）
@@ -451,7 +519,9 @@ const skinPresets = [
 class SkinSeedNotifier extends Notifier<int> {
   @override
   int build() {
-    final v = int.tryParse('${readAppSettings(ref.watch(repositoryProvider))['skin_seed']}');
+    final v = int.tryParse(
+      '${readAppSettings(ref.watch(repositoryProvider))['skin_seed']}',
+    );
     if (v != null) return v.clamp(0, skinPresets.length - 1);
     return 0; // wenku8 蓝为默认（0.5.0 观感）
   }
@@ -462,7 +532,9 @@ class SkinSeedNotifier extends Notifier<int> {
   }
 }
 
-final skinSeedProvider = NotifierProvider<SkinSeedNotifier, int>(SkinSeedNotifier.new);
+final skinSeedProvider = NotifierProvider<SkinSeedNotifier, int>(
+  SkinSeedNotifier.new,
+);
 
 class SerifFontNotifier extends Notifier<bool> {
   @override
@@ -477,7 +549,9 @@ class SerifFontNotifier extends Notifier<bool> {
   }
 }
 
-final serifFontProvider = NotifierProvider<SerifFontNotifier, bool>(SerifFontNotifier.new);
+final serifFontProvider = NotifierProvider<SerifFontNotifier, bool>(
+  SerifFontNotifier.new,
+);
 
 /// 减少动效（对齐旧版 prefers-reduced-motion / motion-reduced 降级）。
 class ReducedMotionNotifier extends Notifier<bool> {
@@ -493,5 +567,6 @@ class ReducedMotionNotifier extends Notifier<bool> {
   }
 }
 
-final reducedMotionProvider =
-    NotifierProvider<ReducedMotionNotifier, bool>(ReducedMotionNotifier.new);
+final reducedMotionProvider = NotifierProvider<ReducedMotionNotifier, bool>(
+  ReducedMotionNotifier.new,
+);

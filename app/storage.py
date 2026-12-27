@@ -133,28 +133,34 @@ class Store:
         return report
 
     def _load_awards(self):
-        """加载 awards.json（独立文件）。损坏/缺失 → 空获奖库，不影响主流程。"""
+        """优先读取有效原件，损坏时仅从通过逐条验证的备份恢复。"""
         self._awards = {}
-        if not os.path.exists(self.awards_path):
+        exists = os.path.lexists(self.awards_path)
+        backups = self._list_backups("awards_")
+        if not exists and not backups:
             return
-        raw = self._read_raw(self.awards_path)
-        if raw is None:
-            return
-        try:
-            data = json.loads(raw)
-        except json.JSONDecodeError:
-            return
-        items = data.get("awards") if isinstance(data, dict) else data
-        if not isinstance(items, list):
-            return
-        for it in items:
-            if not isinstance(it, dict):
+        for path in ([self.awards_path] if exists else []) + backups:
+            raw = self._read_raw(path)
+            if raw is None:
                 continue
             try:
-                a = Award.from_dict(it)
-                self._awards[a.id] = a
-            except ValidationError:
+                data = json.loads(raw)
+                rows = data.get("awards") if isinstance(data, dict) else data
+                if not isinstance(rows, list) or not all(isinstance(x, dict) for x in rows):
+                    continue
+                items = [Award.from_dict(x) for x in rows]
+                records = {a.id: a for a in items}
+                if len(records) != len(rows):
+                    continue
+            except (ValidationError, TypeError, ValueError, AttributeError):
                 continue
+            if path != self.awards_path:
+                if exists:
+                    shutil.copy2(self.awards_path, self.awards_path + datetime.now().strftime(".%Y%m%d%H%M%S%f.corrupt"))
+                self._atomic_write(self.awards_path, raw)
+            self._awards = records
+            return
+        raise StorageError("获奖库无法读取且没有有效备份，已保留原件并停止启动。")
 
     @staticmethod
     def _read_raw(path: str) -> Optional[str]:
@@ -216,7 +222,7 @@ class Store:
         files = [os.path.join(self.backup_dir, f)
                  for f in os.listdir(self.backup_dir)
                  if f.startswith(prefix) and f.endswith(".json")]
-        return sorted(files, key=os.path.getmtime, reverse=True)
+        return sorted(files, key=os.path.basename, reverse=True)
 
     def _rotate_backups(self):
         for old in self._list_backups("competitions_")[BACKUP_KEEP:] + \
@@ -350,11 +356,23 @@ class Store:
         except Exception as exc:
             raise StorageError(f'原数据含无法加载的记录，已阻止覆盖，请核对并修复原文件：{path}: {exc}') from exc
 
+    def _preserve_current(self, path: str, prefix: str):
+        """Before overwrite, retain the old bytes unless already backed up."""
+        if not os.path.isfile(path):
+            return
+        import filecmp
+        backups = self._list_backups(prefix)
+        if backups and filecmp.cmp(path, backups[0], shallow=False):
+            return
+        ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+        target = os.path.join(self.backup_dir, prefix + ts + ".json")
+        shutil.copyfile(path, target + ".tmp")
+        os.replace(target + ".tmp", target)
+
     def save(self, competitions: Optional[dict] = None, backup: bool = True) -> dict:
         """落盘（单写者队列中调用或直接调用均安全）。
 
-        顺序：先原子写主文件，再备份新状态 —— 备份永远代表"最近一次已知良好数据"，
-        恢复时取最新可用备份即可回到最近状态。
+        先保留现有有效数据，再原子写入，新状态另做恢复副本。
         """
         with self._lock:
             self._guard_existing_records(self.main_path)
@@ -366,10 +384,15 @@ class Store:
                     comps.values(), key=lambda c: c.deadline)],
             }
             content = json.dumps(data, ensure_ascii=False, indent=2)
-            self._atomic_write(self.main_path, content)
             if backup:
-                self.backup_now()
+                self._preserve_current(self.main_path, "competitions_")
+            self._atomic_write(self.main_path, content)
             self._competitions = comps
+            if backup:
+                try:
+                    self.backup_now()
+                except OSError as exc:
+                    self.error(f"已保存主文件，最新备份生成失败：{exc}")
             self.info(f"已保存 {len(comps)} 条")
             return {"count": len(comps)}
 
@@ -390,8 +413,7 @@ class Store:
         def _do():
             with self._lock:
                 comp.updated_at = now_iso()
-                self._competitions[comp.id] = comp
-                self.save()
+                self.save({**self._competitions, comp.id: comp})
             return comp
         return self.submit(_do)
 
@@ -401,8 +423,7 @@ class Store:
             with self._lock:
                 for c in comps:
                     c.updated_at = now_iso()
-                    self._competitions[c.id] = c
-                self.save()
+                self.save({**self._competitions, **{item.id: item for item in comps}})
             return len(comps)
         return self.submit(_do)
 
@@ -411,16 +432,14 @@ class Store:
             with self._lock:
                 if cid not in self._competitions:
                     return False
-                del self._competitions[cid]
-                self.save()
+                self.save({k: v for k, v in self._competitions.items() if k != cid})
                 return True
         return self.submit(_do)
 
     def replace_all(self, comps: dict) -> dict:
         def _do():
             with self._lock:
-                self._competitions = dict(comps)
-                return self.save()
+                return self.save(dict(comps))
         return self.submit(_do)
 
     # ------------------------------------------------------------------
@@ -439,11 +458,16 @@ class Store:
                     items.values(), key=lambda a: (a.award_date or date(9999, 1, 1)).isoformat())],
             }
             content = json.dumps(data, ensure_ascii=False, indent=2)
-            self._atomic_write(self.awards_path, content)
             if backup:
-                self._backup_awards(datetime.now().strftime("%Y%m%d_%H%M%S_%f"))
-                self._rotate_backups()
+                self._preserve_current(self.awards_path, "awards_")
+            self._atomic_write(self.awards_path, content)
             self._awards = items
+            if backup:
+                try:
+                    self._backup_awards(datetime.now().strftime("%Y%m%d_%H%M%S_%f"))
+                    self._rotate_backups()
+                except OSError as exc:
+                    self.error(f"已保存获奖文件，最新备份生成失败：{exc}")
             for award in items.values():
                 for name in award.certificate_files:
                     schedule_preview(self.certificates_dir, name)
@@ -463,8 +487,7 @@ class Store:
         def _do():
             with self._lock:
                 award.updated_at = now_iso()
-                self._awards[award.id] = award
-                self.save_awards()
+                self.save_awards({**self._awards, award.id: award})
             return award
         return self.submit(_do)
 
@@ -473,8 +496,7 @@ class Store:
             with self._lock:
                 for a in awards:
                     a.updated_at = now_iso()
-                    self._awards[a.id] = a
-                self.save_awards()
+                self.save_awards({**self._awards, **{item.id: item for item in awards}})
             return len(awards)
         return self.submit(_do)
 
@@ -483,8 +505,7 @@ class Store:
             with self._lock:
                 if aid not in self._awards:
                     return False
-                del self._awards[aid]
-                self.save_awards()
+                self.save_awards({k: v for k, v in self._awards.items() if k != aid})
                 return True
         return self.submit(_do)
 

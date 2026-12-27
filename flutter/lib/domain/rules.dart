@@ -6,13 +6,11 @@
 library;
 
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:crypto/crypto.dart' as crypto;
 
-/// 未填临期线时的默认缓冲天数。
-const int defaultBufferDays = 3;
-
-/// 临期线前 N 天进入「即将截止」。
+/// 距官网截止不足或等于 N 天时显示预警，截止当天仍可提交。
 const int urgentDays = 7;
 
 /// 允许的人工状态覆盖。
@@ -30,7 +28,6 @@ const Map<String, String> statusLabels = {
   'open': '报名中',
   'submitting': '待提交',
   'urgent': '即将截止',
-  'past_suggested': '已过临期线',
   'overdue': '已截止',
   'submitted': '已提交',
   'done': '已归档',
@@ -145,7 +142,7 @@ String nowIso() {
   final off = n.timeZoneOffset;
   final sign = off.isNegative ? '-' : '+';
   return '${_two(n.year)}-${_two(n.month)}-${_two(n.day)}'
-      'T${_two(n.hour)}:${_two(n.minute)}:${_two(n.second)}'
+      'T${_two(n.hour)}:${_two(n.minute)}:${_two(n.second)}.${n.millisecond.toString().padLeft(3,'0')}${n.microsecond.toString().padLeft(3,'0')}'
       '$sign${_two(off.inHours.abs())}:${_two(off.inMinutes.abs() % 60)}';
 }
 
@@ -153,24 +150,9 @@ String nowIso() {
 // 状态与倒计时（输入为已解析的模型字段，见 models.dart 的扩展）
 // ---------------------------------------------------------------------------
 
-/// 临期线日期：suggested_deadline 优先，否则 deadline − bufferDays（默认 3，最小 0）。
-DateTime effectiveSuggested({
-  required DateTime deadline,
-  DateTime? suggestedDeadline,
-  int? deadlineBufferDays,
-}) {
-  if (suggestedDeadline != null) return suggestedDeadline;
-  final buf = deadlineBufferDays == null
-      ? defaultBufferDays
-      : deadlineBufferDays.clamp(0, 2147483647).toInt();
-  return deadline.subtract(Duration(days: buf));
-}
-
 /// 自动状态 + 人工覆盖叠加。today 为本地零点日期。
 String computeStatus({
   required DateTime deadline,
-  DateTime? suggestedDeadline,
-  int? deadlineBufferDays,
   DateTime? signupStart,
   DateTime? signupEnd,
   String? statusOverride,
@@ -180,11 +162,9 @@ String computeStatus({
   if (statusOverride != null && validOverrides.contains(statusOverride)) {
     return statusOverride;
   }
-  final s = effectiveSuggested(
-      deadline: deadline, suggestedDeadline: suggestedDeadline, deadlineBufferDays: deadlineBufferDays);
-  if (now.isAfter(deadline)) return 'overdue';
-  if (now.isAfter(s)) return 'past_suggested';
-  if (daysBetween(s, now) <= urgentDays) return 'urgent';
+  final remaining = daysBetween(deadline, now);
+  if (remaining < 0) return 'overdue';
+  if (remaining <= urgentDays) return 'urgent';
   if (signupStart != null && now.isBefore(signupStart)) return 'not_started';
   if (signupEnd != null && !now.isAfter(signupEnd)) return 'open';
   return 'submitting';
@@ -199,4 +179,8 @@ bool isStaleHidden({
 }) {
   if (status == 'done') return false;
   return daysBetween(todayDate ?? today(), deadline) >= 5;
+}
+
+String newRecordId(String prefix){
+final r=Random.secure();return '${prefix}_${List.generate(16,(_)=>r.nextInt(256).toRadixString(16).padLeft(2,'0')).join()}';
 }

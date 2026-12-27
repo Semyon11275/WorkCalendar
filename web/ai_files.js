@@ -33,9 +33,11 @@ async function aiReadTableFile(file) {
     for (const sn of Object.keys(sheets)) {
       out += '\n【工作表 ' + sn + '】\n' + JSON.stringify(sheets[sn]);
     }
+    if (out.length > 60000) throw new Error('表格超过 60000 字符，请分拆后重试');
     return { kind: 'table', name, text: out.slice(0, 60000) || '(空表)' };
   }
-  const text = (await file.text()).slice(0, 60000);
+  const text = await file.text();
+  if (text.length > 60000) throw new Error('文件超过 60000 字符，请分拆后重试');
   return { kind: 'table', name, text };
 }
 

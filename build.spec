@@ -1,8 +1,8 @@
 # -*- mode: python ; coding: utf-8 -*-
 """PyInstaller 打包配置：GUI 版（无控制台）+ CLI 版（有控制台，Agent 无头导入）。
 
-产物: dist/DesignSchedule/DesignSchedule.exe        （双击使用）
-      dist/DesignSchedule/DesignSchedule-cli.exe    （--import 无头导入）
+产物: dist/WorkCalendar/WorkCalendar.exe        （双击使用）
+      dist/WorkCalendar/WorkCalendar-cli.exe    （--import 无头导入）
 """
 import os
 # Fail before PyInstaller silently accepts a missing GUI dependency.

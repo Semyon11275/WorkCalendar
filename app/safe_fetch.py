@@ -50,7 +50,7 @@ def fetch_raw(url, timeout=15, max_hops=4):
             path = parts.path or '/'
             if parts.query:
                 path += '?' + parts.query
-            connection.request('GET', path, headers={'User-Agent':'WorkCalendar/0.4.2', 'Accept-Encoding':'identity'})
+            connection.request('GET', path, headers={'User-Agent':'WorkCalendar/0.5.3', 'Accept-Encoding':'identity'})
             response = connection.getresponse()
             if response.status in (301, 302, 303, 307, 308):
                 location = response.getheader('Location')

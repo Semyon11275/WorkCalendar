@@ -53,6 +53,14 @@ class TestCrud(TestStoreBase):
 
 
 class TestAtomicAndBackup(TestStoreBase):
+    def test_failed_write_does_not_change_memory(self):
+        from unittest.mock import patch
+        self.store.upsert(new_competition("A", "2026-09-15"))
+        with patch.object(self.store, "_atomic_write", side_effect=OSError("full")):
+            with self.assertRaises(OSError):
+                self.store.replace_all({})
+        self.assertEqual([c.name for c in self.store.all()], ["A"])
+
     def test_backup_created_on_save(self):
         self.store.upsert(new_competition("A", "2026-09-15"))
         self.assertTrue(any(f.startswith("competitions_") for f in

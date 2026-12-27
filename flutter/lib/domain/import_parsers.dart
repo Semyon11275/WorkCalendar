@@ -16,8 +16,18 @@ const Set<String> _acceptedKeys = {'competitions', 'items', 'records', 'data'};
 /// Markdown 表头 → 字段 的中英文别名（与 importer.py 一致）。
 const Map<String, List<String>> mdColAliases = {
   'name': ['名称', 'name', '比赛', '比赛名称'],
-  'deadline': ['截止', 'deadline', '截止日期', '截止时间', '提交截止'],
-  'suggested_deadline': ['临期线', '建议死线', '建议截止', '校内截止', 'suggested_deadline'],
+  'deadline': [
+    '截止',
+    'deadline',
+    '截止日期',
+    '截止时间',
+    '提交截止',
+    '官方截止',
+    '官网截止',
+    '官方截止日期',
+    '官网截止日期',
+  ],
+  'deadline_note': ['截止说明', 'deadline_note'],
   'category': ['类别', 'category', '分类'],
   'organizer': ['主办方', 'organizer', '主办'],
   'website': ['官网', 'website', '网址', '链接', '官网链接'],
@@ -47,7 +57,10 @@ List<RawRecord> jsonToRecords(Object? data) {
     return [data];
   }
   if (data is List) {
-    return [for (final d in data) if (d is Map<String, dynamic>) d];
+    return [
+      for (final d in data)
+        if (d is Map<String, dynamic>) d,
+    ];
   }
   throw ValidationError('JSON 顶层必须是对象或数组');
 }
@@ -94,7 +107,14 @@ List<RawRecord> parseMarkdownTable(String text) {
     final rec = <String, dynamic>{};
     for (var i = 0; i < cells.length; i++) {
       if (i < fieldMap.length && fieldMap[i] != null && cells[i].isNotEmpty) {
-        rec[fieldMap[i]!] = cells[i];
+        final field = fieldMap[i]!;
+        // 同时有通用截止和明确的官网日期时，优先使用后者，避免列顺序改变结果。
+        if (field == 'deadline' &&
+            rec.containsKey(field) &&
+            !cols[i].startsWith('官')) {
+          continue;
+        }
+        rec[field] = cells[i];
       }
     }
     if ((rec['name'] as String? ?? '').isNotEmpty ||
@@ -129,4 +149,5 @@ bool looksLikeAward(RawRecord r) =>
     r.containsKey('level') ||
     r.containsKey('award_date') ||
     r.containsKey('award_rank') ||
-    (!r.containsKey('deadline') && (r.containsKey('certificate_files') || r.containsKey('certificate')));
+    (!r.containsKey('deadline') &&
+        (r.containsKey('certificate_files') || r.containsKey('certificate')));

@@ -4,7 +4,9 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 
+import '../data/previews.dart';
 import 'agent_service.dart';
+import 'sync_review.dart';
 
 /// Explicitly enabled, approved-device-only LAN transfer. No remote CRUD/AI access.
 class SyncService {
@@ -12,17 +14,87 @@ class SyncService {
   final AgentService agent;
   HttpServer? server;
   String code = '';
+  String pin = '';
   DateTime expiry = DateTime.fromMillisecondsSinceEpoch(0);
   final Map<String, Map<String, dynamic>> pending = {};
   final Set<String> tokens = {};
+  final Map<String, String> pairedDevices = {};
+
+  void revoke(String token) {
+    tokens.remove(token);
+    pairedDevices.remove(token);
+    pending.removeWhere((_, p) => p['token'] == token);
+  }
+
   final Map<String, List<DateTime>> attempts = {};
   int get port => server?.port ?? 0;
-  Future<void> start({bool loopbackOnly = false}) async {
+  Future<void> start({
+    bool loopbackOnly = false,
+    bool secureLoopback = false,
+  }) async {
     if (server != null) return;
-    server = await HttpServer.bind(
-      loopbackOnly ? InternetAddress.loopbackIPv4 : InternetAddress.anyIPv4,
-      0,
-    );
+    if (loopbackOnly) {
+      server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    } else {
+      if (!Platform.isWindows) {
+        throw UnsupportedError('请用 Windows 端开启接收，在手机端连接电脑');
+      }
+      final dir = await Directory.systemTemp.createTemp('wc-tls-');
+      try {
+        final cert = File('${dir.path}/cert.pem'),
+            key = File('${dir.path}/key.pem');
+        final exe =
+            [
+              r'D:\Git\mingw64\bin\openssl.exe',
+              r'C:\Program Files\Git\mingw64\bin\openssl.exe',
+              r'C:\Program Files\OpenSSL-Win64\bin\openssl.exe',
+            ].firstWhere(
+              (v) => File(v).existsSync(),
+              orElse: () =>
+                  throw StateError('未找到 OpenSSL，请安装 Git for Windows 或 OpenSSL'),
+            );
+        final proc = await Process.run(exe, [
+          'req',
+          '-x509',
+          '-newkey',
+          'rsa:2048',
+          '-nodes',
+          '-keyout',
+          key.path,
+          '-out',
+          cert.path,
+          '-days',
+          '1',
+          '-subj',
+          '/CN=WorkCalendar',
+        ]);
+        if (proc.exitCode != 0) throw StateError('无法创建本次同步证书');
+        final pem = await cert.readAsString();
+        pin = sha256
+            .convert(
+              base64Decode(
+                pem
+                    .split('\n')
+                    .where((l) => !l.startsWith('---'))
+                    .map((l) => l.trim())
+                    .join(),
+              ),
+            )
+            .toString();
+        final ctx = SecurityContext()
+          ..useCertificateChain(cert.path)
+          ..usePrivateKey(key.path);
+        server = await HttpServer.bindSecure(
+          secureLoopback
+              ? InternetAddress.loopbackIPv4
+              : InternetAddress.anyIPv4,
+          0,
+          ctx,
+        );
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    }
     server!.listen((r) {
       unawaited(_handle(r));
     });
@@ -32,9 +104,19 @@ class SyncService {
     final old = server;
     server = null;
     tokens.clear();
+    pairedDevices.clear();
     pending.clear();
+    attempts.clear();
     code = '';
     await old?.close(force: true);
+  }
+
+  void expireRequests() {
+    final now = DateTime.now();
+    if (!expiry.isAfter(now)) code = '';
+    pending.removeWhere(
+      (_, value) => !(value['expires'] as DateTime).isAfter(now),
+    );
   }
 
   void begin() {
@@ -50,12 +132,18 @@ class SyncService {
   void approve(String id, bool allow) {
     final p = pending[id];
     if (p == null || DateTime.now().isAfter(p['expires'] as DateTime)) return;
+    if (p['approved'] != null) return;
     p['approved'] = allow;
     if (allow) {
       p['token'] = agent.secret();
       tokens.add(p['token'] as String);
+      pairedDevices[p['token'] as String] = p['ip'] as String;
     }
   }
+
+  static bool _canPreview(String name) =>
+      !name.toLowerCase().endsWith('.preview.jpg') &&
+      RegExp(r'\.(png|jpe?g|webp|gif)$', caseSensitive: false).hasMatch(name);
 
   static bool safeName(String name) =>
       name.isNotEmpty &&
@@ -87,23 +175,53 @@ class SyncService {
     return {...data, 'certificates': result};
   }
 
+  final _uploads = <String>{};
+  File _partial(String hash) {
+    if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(hash)) {
+      throw const FormatException('附件摘要格式错误');
+    }
+    return File('${agent.repo.dataDir}/sync-staging/upload-$hash.part');
+  }
+
+  Future<int> uploadOffset(String hash, int length) async {
+    if (length < 0 || length > 8 * 1024 * 1024 * 1024) {
+      throw const FormatException('附件长度不合法');
+    }
+    final file = _partial(hash);
+    if (!await file.exists()) return 0;
+    final position = await file.length();
+    return position > length ? 0 : position;
+  }
+
   /// Stream bytes to a private staging file, verify, then install without overwrite.
   Future<String> receive(
     Stream<List<int>> stream,
     String name,
-    String hash,
-  ) async {
+    String hash, {
+    int offset = 0,
+    int? expected,
+  }) async {
     if (!safeName(name) || !RegExp(r'^[a-f0-9]{64}$').hasMatch(hash)) {
       throw const FormatException('非法附件清单');
     }
-    final temp = File('${agent.repo.dataDir}/sync-staging/${agent.secret()}');
-    await temp.parent.create(recursive: true);
+    final resume = expected != null;
+    final temp = resume
+        ? _partial(hash)
+        : File('${agent.repo.dataDir}/sync-staging/${agent.secret()}');
+    if (resume && !_uploads.add(hash)) throw StateError('该附件正在上传，请稍后重试');
     try {
-      final sink = temp.openWrite();
-      var size = 0;
+      if (expected != null && await uploadOffset(hash, expected) != offset) {
+        throw StateError('上传进度已变化，请重试');
+      }
+      await temp.parent.create(recursive: true);
+      final sink = temp.openWrite(
+        mode: offset > 0 ? FileMode.append : FileMode.write,
+      );
+      var size = offset;
       try {
         await for (final chunk in stream.timeout(const Duration(seconds: 90))) {
           size += chunk.length;
+          if (expected != null && size > expected) throw StateError('上传超过声明长度');
           if (size > 8 * 1024 * 1024 * 1024) throw StateError('单附件超过 8 GiB');
           sink.add(chunk);
           if (size % (4 * 1024 * 1024) < chunk.length) await sink.flush();
@@ -111,35 +229,48 @@ class SyncService {
       } finally {
         await sink.close();
       }
+      if (expected != null && size != expected) throw StateError('上传中断，可续传');
       if ('${await sha256.bind(temp.openRead()).first}' != hash) {
+        await temp.delete();
         throw StateError('附件 SHA256 不一致');
       }
-      var saved = name;
-      var dest = File(agent.repo.certs.path(saved));
-      if (await dest.exists()) {
-        if ('${await sha256.bind(dest.openRead()).first}' == hash) return saved;
-        final ext = name.contains('.')
-            ? name.substring(name.lastIndexOf('.'))
-            : '';
-        saved = '$hash${ext.length < 16 ? ext : ""}';
-        dest = File(agent.repo.certs.path(saved));
+      final installed = await agent.repo.withFiles(() async {
+        var saved = name;
+        var dest = File(agent.repo.certs.path(saved));
         if (await dest.exists()) {
           if ('${await sha256.bind(dest.openRead()).first}' == hash) {
             return saved;
           }
-          throw StateError('已有附件内容冲突');
+          final ext = name.contains('.')
+              ? name.substring(name.lastIndexOf('.'))
+              : '';
+          saved = '$hash${ext.length < 16 ? ext : ""}';
+          dest = File(agent.repo.certs.path(saved));
+          if (await dest.exists()) {
+            if ('${await sha256.bind(dest.openRead()).first}' == hash) {
+              return saved;
+            }
+            throw StateError('已有附件内容冲突');
+          }
         }
-      }
-      await temp.rename(dest.path);
-      return saved;
-    } finally {
+        await temp.rename(dest.path);
+        return saved;
+      });
       if (await temp.exists()) await temp.delete();
+      return installed;
+    } finally {
+      if (resume) {
+        _uploads.remove(hash);
+      } else if (await temp.exists()) {
+        await temp.delete();
+      }
     }
   }
 
   Future<Map<String, dynamic>> commit(
     Map<String, dynamic> data, {
     bool update = false,
+    String? reviewedSnapshot,
   }) async {
     for (final a in data['awards'] as List? ?? []) {
       for (final name in a['certificate_files'] as List? ?? []) {
@@ -150,10 +281,15 @@ class SyncService {
         }
       }
     }
-    return agent.importData({
-      'competitions': data['competitions'] ?? [],
-      'awards': data['awards'] ?? [],
-    }, update: update);
+    return agent.importData(
+      {
+        'competitions': data['competitions'] ?? [],
+        'awards': data['awards'] ?? [],
+      },
+      update: update,
+      sync: true,
+      reviewedSnapshot: reviewedSnapshot,
+    );
   }
 
   Future<void> _handle(HttpRequest r) async {
@@ -182,8 +318,10 @@ class SyncService {
           return;
         }
         final id = agent.secret();
+        final usedCode = code;
         code = '';
         pending[id] = {
+          'pair_code': usedCode,
           'ip': ip,
           'approved': null,
           'expires': now.add(const Duration(minutes: 3)),
@@ -215,8 +353,75 @@ class SyncService {
         agent.reply(r, {'error': '尚未配对'}, 401);
         return;
       }
+      if (path == '/session' && r.method == 'GET') {
+        agent.reply(r, {'ok': true});
+        return;
+      }
+      if (path == '/gallery' && r.method == 'GET') {
+        agent.reply(r, {
+          'images': [
+            for (final a in agent.repo.allAwards())
+              for (final name in a.certificateFiles)
+                if (safeName(name) && _canPreview(name))
+                  {'title': a.name, 'file': name, 'competition': a.competition},
+          ],
+        });
+        return;
+      }
+      if (path == '/preview' && r.method == 'GET') {
+        final name = r.uri.queryParameters['name'] ?? '';
+        final refs = agent.repo
+            .allAwards()
+            .expand((a) => a.certificateFiles)
+            .toSet();
+        if (!safeName(name) ||
+            !_canPreview(name) ||
+            !refs.contains(name) ||
+            refs.any(
+              (s) => s.toLowerCase() == '$name.preview.jpg'.toLowerCase(),
+            )) {
+          agent.reply(r, {'error': '未找到可用的图片预览'}, 404);
+          return;
+        }
+        final source = File(agent.repo.certs.path(name));
+        final thumbnail = File('${source.path}.preview.jpg');
+        if (await source.exists()) await ensureCertificatePreview(source.path);
+        if (!await source.exists() ||
+            !await thumbnail.exists() ||
+            (await thumbnail.lastModified()).isBefore(
+              await source.lastModified(),
+            ) ||
+            await thumbnail.length() > 8 * 1024 * 1024) {
+          agent.reply(r, {'error': '预览不可用，请同步原件'}, 404);
+          return;
+        }
+        agent.reply(r, {'jpeg': base64Encode(await thumbnail.readAsBytes())});
+        return;
+      }
+      if (path == '/deleted' && r.method == 'GET') {
+        agent.reply(r, {'items': agent.repo.deleted});
+        return;
+      }
       if (path == '/manifest' && r.method == 'GET') {
         agent.reply(r, await manifest());
+        return;
+      }
+      if (path == '/present' && r.method == 'POST') {
+        final b = await agent.body(r);
+        final name = '${b['name']}';
+        if (!safeName(name)) throw FormatException('非法名称');
+        final f = File(agent.repo.certs.path(name));
+        final referenced = agent.repo.allAwards().any(
+          (a) => a.certificateFiles.contains(name),
+        );
+        agent.reply(r, {
+          if (b['size'] is int)
+            'offset': await uploadOffset('${b['sha256']}', b['size'] as int),
+          'present':
+              referenced &&
+              await f.exists() &&
+              '${await sha256.bind(f.openRead()).first}' == b['sha256'],
+        });
         return;
       }
       if (path == '/file') {
@@ -234,15 +439,30 @@ class SyncService {
             return;
           }
           r.response.headers.contentType = ContentType.binary;
-          r.response.contentLength = await file.length();
-          await r.response.addStream(file.openRead());
+          final offset =
+              int.tryParse(r.uri.queryParameters['offset'] ?? '0') ?? 0;
+          final length = await file.length();
+          if (offset < 0 || offset > length) throw FormatException('偏移量无效');
+          r.response.contentLength = length - offset;
+          await r.response.addStream(file.openRead(offset));
           return;
         }
         if (r.method == 'POST') {
+          final q = r.uri.queryParameters;
+          final size = q.containsKey('size') ? int.parse(q['size']!) : null;
+          final offset = int.parse(q['offset'] ?? '0');
+          if (offset < 0 ||
+              (size == null && offset != 0) ||
+              (size != null &&
+                  (offset > size || size - offset != r.contentLength))) {
+            throw const FormatException('续传长度不匹配');
+          }
           final saved = await receive(
             r,
             name,
-            r.uri.queryParameters['sha256'] ?? '',
+            q['sha256'] ?? '',
+            offset: offset,
+            expected: size,
           );
           agent.reply(r, {'name': saved});
           return;
@@ -273,14 +493,25 @@ class SyncClient {
             (bytes[0] == 10 ||
                 (bytes[0] == 192 && bytes[1] == 168) ||
                 (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31)));
-    if (base.scheme != 'http' || !private || base.userInfo.isNotEmpty) {
-      throw ArgumentError('仅支持明确填写的局域网 IP 地址');
+    if (!private ||
+        base.userInfo.isNotEmpty ||
+        !((ip!.isLoopback && base.scheme == 'http') ||
+            (base.scheme == 'https' &&
+                RegExp(r'^[a-f0-9]{64}$').hasMatch(base.fragment)))) {
+      throw ArgumentError('请完整复制电脑显示的 HTTPS 地址和证书指纹');
     }
+    client.findProxy = (_) => 'DIRECT';
+    client.badCertificateCallback = (cert, host, port) =>
+        base.scheme == 'https' &&
+        host == base.host &&
+        port == base.port &&
+        sha256.convert(cert.der).toString() == base.fragment;
   }
   final SyncService local;
   final Uri base;
-  final HttpClient client = HttpClient()
-    ..connectionTimeout = const Duration(seconds: 15);
+  final HttpClient client = HttpClient(
+    context: SecurityContext(withTrustedRoots: false),
+  )..connectionTimeout = const Duration(seconds: 15);
   String token = '';
   String requestId = '';
   bool cancelled = false;
@@ -318,6 +549,23 @@ class SyncClient {
     return body;
   }
 
+  Future<List<Map<String, String>>> gallery() async {
+    final response = await jsonRequest('GET', '/gallery');
+    return [
+      for (final item in response['images'] as List)
+        Map<String, String>.from(item as Map),
+    ];
+  }
+
+  Future<List<int>> preview(String name) async {
+    if (!SyncService.safeName(name)) throw const FormatException('凭证名称无效');
+    final response = await jsonRequest(
+      'GET',
+      Uri(path: '/preview', queryParameters: {'name': name}).toString(),
+    );
+    return base64Decode(response['jpeg'] as String);
+  }
+
   Future<void> requestPair(String code) async {
     requestId =
         '${(await jsonRequest('POST', '/pair/request', {'code': code}))['request_id']}';
@@ -336,10 +584,42 @@ class SyncClient {
     required bool push,
     required bool update,
     required void Function(String) status,
+    Future<bool> Function(PullReview)? review,
   }) async {
-    final data = push
+    var data = push
         ? await local.manifest()
         : await jsonRequest('GET', '/manifest');
+    String? reviewedSnapshot;
+    if (!push && update && review != null) {
+      final changed = <String>{};
+      status('对照本机凭证，准备核对修改');
+      final refs = local.agent.repo
+          .allAwards()
+          .expand((a) => a.certificateFiles)
+          .toSet();
+      for (final f in data['certificates'] as List) {
+        if (cancelled) throw StateError('已取消');
+        final name = f['name'] as String;
+        if (!SyncService.safeName(name)) throw const FormatException('附件名称无效');
+        if (!refs.contains(name)) continue;
+        final old = File(local.agent.repo.certs.path(name));
+        if (!await old.exists() ||
+            '${await sha256.bind(old.openRead()).first}' != f['sha256']) {
+          changed.add(name);
+        }
+      }
+      final plan = PullReview(local.agent.repo, data, changedFiles: changed);
+      if (plan.changes.isNotEmpty && !await review(plan)) {
+        throw StateError('已取消核对');
+      }
+      data = plan.materialize();
+      reviewedSnapshot = plan.baseline;
+      if ((data['competitions'] as List).isEmpty &&
+          (data['awards'] as List).isEmpty) {
+        return {'ok': true, 'added': 0, 'updated': 0};
+      }
+    }
+    int reused = 0;
     final mapping = <String, String>{};
     final certs = data['certificates'] as List;
     for (var i = 0; i < certs.length; i++) {
@@ -347,29 +627,76 @@ class SyncClient {
       final item = certs[i] as Map;
       final name = '${item['name']}';
       final hash = '${item['sha256']}';
+      if (!SyncService.safeName(name) ||
+          !RegExp(r'^[a-f0-9]{64}$').hasMatch(hash)) {
+        throw const FormatException('附件清单异常');
+      }
+      final size = item['size'] as int;
+      if (size < 0 || size > 8 * 1024 * 1024 * 1024) throw StateError('附件大小异常');
       status('传输凭证 ${i + 1}/${certs.length}：$name');
       final uri = base
           .resolve('/file')
           .replace(queryParameters: {'name': name, 'sha256': hash});
       if (push) {
-        final r = await client.postUrl(uri);
+        final present = await jsonRequest('POST', '/present', {
+          'name': name,
+          'sha256': hash,
+          'size': size,
+        });
+        if (present['present'] == true) {
+          mapping[name] = name;
+          reused++;
+          continue;
+        }
+        final offset = present['offset'] as int? ?? 0;
+        if (offset < 0 || offset > size) throw StateError('上传位置异常');
+        if (offset > 0) status('断点续传 $offset/$size 字节');
+        final r = await client.postUrl(
+          uri.replace(
+            queryParameters: {
+              ...uri.queryParameters,
+              'size': '$size',
+              'offset': '$offset',
+            },
+          ),
+        );
         r.followRedirects = false;
         r.headers.set('X-Sync-Token', token);
         final f = File(local.agent.repo.certs.path(name));
-        r.contentLength = await f.length();
-        await r.addStream(f.openRead());
+        if (await f.length() != size) throw StateError('附件已变化，请重新同步');
+        r.contentLength = size - offset;
+        await r.addStream(f.openRead(offset));
         final response = await r.close();
         final b = jsonDecode(await utf8.decoder.bind(response).join()) as Map;
         if (response.statusCode != 200) throw StateError('${b['error']}');
+        if (b['name'] is! String ||
+            !SyncService.safeName(b['name'] as String)) {
+          throw StateError('对端返回异常附件名');
+        }
         mapping[name] = '${b['name']}';
       } else {
         final existing = File(local.agent.repo.certs.path(name));
         if (await existing.exists() &&
             '${await sha256.bind(existing.openRead()).first}' == hash) {
           mapping[name] = name;
+          reused++;
           continue;
         }
-        final r = await client.getUrl(uri);
+
+        final part = File(
+          '${local.agent.repo.dataDir}/sync-staging/$hash.part',
+        );
+        await part.parent.create(recursive: true);
+        var offset = await part.exists() ? await part.length() : 0;
+        if (offset > size) {
+          await part.delete();
+          offset = 0;
+        }
+        final r = await client.getUrl(
+          uri.replace(
+            queryParameters: {...uri.queryParameters, 'offset': '$offset'},
+          ),
+        );
         r.followRedirects = false;
         r.headers.set('X-Sync-Token', token);
         final response = await r.close();
@@ -377,7 +704,19 @@ class SyncClient {
           await response.drain<void>();
           throw StateError('附件下载失败');
         }
-        mapping[name] = await local.receive(response, name, hash);
+        if (response.contentLength != size - offset) {
+          await response.drain<void>();
+          throw StateError('附件长度不匹配');
+        }
+        await response
+            .timeout(const Duration(seconds: 90))
+            .pipe(part.openWrite(mode: FileMode.append));
+        if ('${await sha256.bind(part.openRead()).first}' != hash) {
+          await part.delete();
+          throw StateError('附件校验不通过，请重试');
+        }
+        mapping[name] = await local.receive(part.openRead(), name, hash);
+        await part.delete();
       }
     }
     if (cancelled) throw StateError('已取消');
@@ -397,8 +736,33 @@ class SyncClient {
       'update_existing': update,
     };
     status('附件校验完成，合并记录');
-    return push
-        ? jsonRequest('POST', '/records', payload)
-        : local.commit(payload, update: update);
+    final result = push
+        ? await jsonRequest('POST', '/records', payload)
+        : await local.commit(
+            payload,
+            update: update,
+            reviewedSnapshot: reviewedSnapshot,
+          );
+    return {
+      ...result,
+      'sent_files': certs.length - reused,
+      'reused_files': reused,
+    };
   }
+}
+
+String syncSummary(Map<String, dynamic> report, {required bool push}) {
+  final messages = <String>[
+    report['ok'] == true ? (push ? '推送完成' : '拉取完成') : '同步未全部完成，请核对冲突',
+    '记录新增 ${report['added'] ?? 0}，更新 ${report['updated'] ?? 0}，跳过 ${report['skipped'] ?? 0}',
+    '凭证${push ? '上传' : '下载'} ${report['sent_files'] ?? 0}，复用 ${report['reused_files'] ?? 0}',
+    for (final key in ['errors', 'warnings', 'conflicts', 'error'])
+      if (report[key] != null &&
+          report[key].toString() != '[]' &&
+          report[key].toString().isNotEmpty)
+        report[key] is List
+            ? (report[key] as List).take(5).join('、')
+            : report[key].toString(),
+  ];
+  return messages.join('\n');
 }

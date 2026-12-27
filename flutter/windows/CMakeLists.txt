@@ -106,3 +106,10 @@ install(DIRECTORY "${PROJECT_BUILD_DIR}/${FLUTTER_ASSET_DIR_NAME}"
 install(FILES "${AOT_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"
   CONFIGURATIONS Profile;Release
   COMPONENT Runtime)
+
+# Use a redistributable x64 SQLite binary with the standard C API.
+find_file(WC_SQLITE NAMES sqlite3.dll HINTS ENV WC_SQLITE_DIR ENV PATH)
+if(NOT WC_SQLITE)
+  message(FATAL_ERROR "Set WC_SQLITE_DIR to the directory containing sqlite3.dll (x64)")
+endif()
+install(FILES "${WC_SQLITE}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}" COMPONENT Runtime)

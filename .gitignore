@@ -10,6 +10,8 @@ dist/
 
 # 运行时数据（用户数据，不入库）
 data/
+!flutter/lib/data/
+!flutter/lib/data/*.dart
 .demo/
 
 # 编辑器/系统
@@ -42,3 +44,4 @@ stub_out.log
 .updates/
 userdata/
 key.properties
+

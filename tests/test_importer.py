@@ -50,6 +50,15 @@ class TestParseMarkdown(unittest.TestCase):
         self.assertEqual(recs[0]["deadline"], "2026-09-15")
         self.assertEqual(recs[0]["website"], "https://a.com")
 
+    def test_extra_column_is_retained(self):
+        rows = parse_markdown_table("|名称|截止|校内编号|\n|---|---|---|\n|A|2027-02-01|89|")
+        self.assertEqual(rows[0]["校内编号"], "89")
+
+    def test_empty_and_malformed_tables_rejected(self):
+        for row in ["", "|A|2027-02-01|extra|"]:
+            with self.assertRaises(ValidationError):
+                parse_markdown_table("|名称|截止|\n|---|---|\n" + row)
+
     def test_english_headers(self):
         text = "| name | deadline |\n|---|---|\n| X | 2026-09-15 |"
         recs = parse_markdown_table(text)
@@ -102,6 +111,10 @@ class TestImportCore(unittest.TestCase):
         self.assertEqual(r["skipped"], 0)
         c = self.store.all()[0]
         self.assertEqual(c.requirements, "新要求")
+
+    def test_import_control_not_stored(self):
+        import_records(self.store, [_sample("A", force_update=True)])
+        self.assertNotIn("force_update", self.store.all()[0].to_dict())
 
     def test_force_update_per_record(self):
         import_records(self.store, [_sample("A", requirements="旧")])

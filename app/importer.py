@@ -74,7 +74,7 @@ def parse_markdown_table(text: str) -> list:
            [c.strip() for c in lines[1].strip().strip("|").split("|")]):
         lines = lines[:1] + lines[2:]
 
-    # 表头 → 字段映射（支持别名；未知列忽略）
+    # 未知列按原始表头保留，作为扩展字段导入。
     field_map = []
     for col in header:
         f = None
@@ -82,17 +82,26 @@ def parse_markdown_table(text: str) -> list:
             if col in aliases:
                 f = field
                 break
-        field_map.append(f)
+        key = f or col
+        if not key or key in field_map or key in {"force_update", "update_existing", "id", "created_at", "updated_at"}:
+            raise ValidationError(f"表格存在空白、重复或保留列名：{col}")
+        field_map.append(key)
+    if not {"name", "deadline"}.issubset(field_map):
+        raise ValidationError("表头必须包含名称和截止日期")
 
     records = []
     for ln in lines[1:]:
         cells = [c.strip() for c in ln.strip().strip("|").split("|")]
+        if len(cells) != len(field_map):
+            raise ValidationError("数据列数与表头不一致，请检查表格")
         rec = {}
         for i, cell in enumerate(cells):
             if i < len(field_map) and field_map[i] and cell:
                 rec[field_map[i]] = cell
-        if rec.get("name") or rec.get("deadline"):
+        if rec:
             records.append(rec)
+    if not records:
+        raise ValidationError("表格没有有效数据行")
     return records
 
 
@@ -106,10 +115,7 @@ def parse_text(text: str) -> list:
             return parse_json_text(stripped)
         except ValidationError:
             pass  # 落到 Markdown
-    try:
-        return parse_markdown_table(stripped)
-    except ValidationError:
-        raise ValidationError("无法识别内容格式（支持 JSON 或 Markdown 表格）")
+    return parse_markdown_table(stripped)
 
 
 # ---------------------------------------------------------------------------
@@ -160,7 +166,7 @@ def import_records(store: Store, records: list,
 
             key = dedup_key(comp.name, comp.deadline)
             dup = index.get(key)
-            force = bool(raw.get("force_update")) or (update_existing and dup is not None)
+            force = raw.get("force_update") is True or update_existing or force_update
             if dup is not None and not force:
                 report["skipped"] += 1
                 continue

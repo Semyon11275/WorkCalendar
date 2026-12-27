@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
+
 import 'services/release_updater.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -15,13 +17,39 @@ import 'ui/widgets.dart' show appMessengerKey;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  final dir = await defaultDataDir();
-  final repo = await WcRepository.open(dir);
-  if (Platform.isWindows) unawaited(ReleaseUpdater.instance.check());
-  runApp(ProviderScope(
-    overrides: [repositoryProvider.overrideWithValue(repo)],
-    child: const WorkCalendarApp(),
-  ));
+  try {
+    final dir = await defaultDataDir();
+    final repo = await WcRepository.open(dir);
+    if (Platform.isWindows) unawaited(ReleaseUpdater.instance.check());
+    runApp(
+      ProviderScope(
+        overrides: [repositoryProvider.overrideWithValue(repo)],
+        child: const WorkCalendarApp(),
+      ),
+    );
+  } catch (e) {
+    runApp(
+      MaterialApp(
+        home: Scaffold(
+          body: SafeArea(
+            child: ListView(
+              padding: const EdgeInsets.all(28),
+              children: [
+                const Text(
+                  '工作日历未能打开数据',
+                  style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 12),
+                const Text('已停止写入。请保留原目录，关闭其他窗口，并核对备份与磁盘空间。'),
+                SelectableText('$e'),
+                FilledButton(onPressed: main, child: const Text('重试')),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class WorkCalendarApp extends ConsumerWidget {
@@ -31,21 +59,22 @@ class WorkCalendarApp extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final uiMode = ref.watch(uiModeProvider);
     if (uiMode == 'legacy') {
-      // 旧版界面：整棵界面树切换，业务数据/规则共用；深浅由旧版自身开关控制
-      final legacyDark = ref.watch(legacyDarkProvider);
-      final legacyTheme = legacyDark ? ThemeData.dark() : ThemeData.light();
+      final dark = ref.watch(legacyDarkProvider);
+      final base = ThemeData(
+        useMaterial3: true,
+        brightness: dark ? Brightness.dark : Brightness.light,
+        fontFamily: 'SourceHanSerifCN',
+        colorSchemeSeed: dark ? LegacyTokens.primaryD : LegacyTokens.primaryL,
+      );
       return MaterialApp(
         scaffoldMessengerKey: appMessengerKey,
+        debugShowCheckedModeBanner: false,
         title: '工作日历',
-        theme: legacyTheme.copyWith(
-          textTheme: legacyTheme.textTheme.apply(
-            fontFamily: 'SourceHanSerifCN',
-            bodyColor: legacyDark ? LegacyTokens.textD : LegacyTokens.textL,
-          ),
-          colorScheme: legacyTheme.colorScheme.copyWith(
-            primary: legacyDark ? LegacyTokens.primaryD : LegacyTokens.primaryL,
-            onPrimary: legacyDark ? LegacyTokens.onPrimaryD : LegacyTokens.onPrimaryL,
-            surface: legacyDark ? LegacyTokens.bgD : LegacyTokens.bgL,
+        theme: base.copyWith(
+          scaffoldBackgroundColor: dark ? LegacyTokens.bgD : LegacyTokens.bgL,
+          colorScheme: base.colorScheme.copyWith(
+            primary: dark ? LegacyTokens.primaryD : LegacyTokens.primaryL,
+            surface: dark ? LegacyTokens.cardD : LegacyTokens.cardL,
           ),
         ),
         locale: const Locale('zh', 'CN'),
@@ -63,6 +92,7 @@ class WorkCalendarApp extends ConsumerWidget {
     final serif = ref.watch(serifFontProvider);
     return MaterialApp(
       scaffoldMessengerKey: appMessengerKey,
+      debugShowCheckedModeBanner: false,
       title: '工作日历',
       theme: preset.design
           ? AppTheme.design(Brightness.light)

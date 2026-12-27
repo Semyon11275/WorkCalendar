@@ -16,6 +16,7 @@ class AiSession {
 
   Future<String> send({
     required Uri endpoint,
+    bool webSearch = false,
     required String key,
     required String model,
     required List<Map<String, dynamic>> messages,
@@ -38,6 +39,7 @@ class AiSession {
       },
       ...messages,
     ];
+    final approvedWrites = <String, Map<String, dynamic>>{};
     final tools = [
       _tool('query', '查询比赛和获奖记录', {
         'keyword': {'type': 'string'},
@@ -85,7 +87,8 @@ class AiSession {
           jsonEncode({
             'model': model,
             'messages': history,
-            'tools': tools,
+            if (!webSearch) 'tools': tools,
+            if (webSearch) 'web_search_options': <String, dynamic>{},
             'stream': false,
           }),
         );
@@ -113,6 +116,7 @@ class AiSession {
         history.add(message);
         final calls = message['tool_calls'] as List? ?? [];
         if (calls.isEmpty) return '${message['content'] ?? ''}';
+        if (webSearch) throw StateError('联网检索模式禁止执行工具');
         for (final raw in calls) {
           if (cancelled) throw StateError('已取消');
           final function = raw['function'] as Map;
@@ -123,12 +127,16 @@ class AiSession {
               jsonDecode('${function['arguments']}') as Map,
             );
             status('AI 请求：$name');
-            if (name != 'query' && !await approve(name, args)) {
+            final key = jsonEncode([name, args]);
+            if (name != 'query' && approvedWrites.containsKey(key)) {
+              result = approvedWrites[key]!;
+            } else if (name != 'query' && !await approve(name, args)) {
               result = {'ok': false, 'cancelled': true, 'reason': '用户未批准此写入'};
             } else if (cancelled) {
               throw StateError('已取消');
             } else {
               result = await agent.operate(name, args);
+              if (name != 'query') approvedWrites[key] = result;
             }
           } catch (e) {
             result = {'ok': false, 'error': '$e'};

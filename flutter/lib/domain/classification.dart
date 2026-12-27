@@ -30,16 +30,18 @@ Set<String> competitionDirections(Competition c) {
   return result.isEmpty ? {'待归类'} : result;
 }
 
-enum AwardGrouping { competition, level, year }
+enum AwardGrouping { competition, level, year, rank }
 
 const awardGroupingLabels = {
   AwardGrouping.competition: '比赛系列',
   AwardGrouping.level: '获奖级别',
   AwardGrouping.year: '获奖年份',
+  AwardGrouping.rank: '奖项等级',
 };
 String awardGroup(Award a, AwardGrouping grouping) => switch (grouping) {
   AwardGrouping.competition =>
     a.competition.trim().isEmpty ? '未关联比赛' : a.competition.trim(),
   AwardGrouping.level => a.level.isEmpty ? '未填写级别' : a.level,
+  AwardGrouping.rank => a.awardRank.trim().isEmpty?'未填写奖项等级':a.awardRank.trim(),
   AwardGrouping.year => a.awardDate == null ? '未填写年份' : '${a.awardDate!.year}年',
 };

@@ -53,6 +53,8 @@ class AgentService {
   Future<Map<String, dynamic>> importData(
     Object data, {
     bool update = false,
+    bool sync = false,
+    String? reviewedSnapshot,
   }) async {
     final bundle = parseTextSource(
       data is String ? data : jsonEncode(data),
@@ -63,6 +65,8 @@ class AgentService {
       awardRecords: bundle.awards,
       certificates: bundle.certificates,
       updateExisting: update,
+      sync: sync,
+      reviewedSnapshot: reviewedSnapshot,
     );
     changed();
     return {

@@ -22,7 +22,8 @@ class LegacyPalette {
   Color get text => dark ? LegacyTokens.textD : LegacyTokens.textL;
   Color get muted => dark ? LegacyTokens.mutedD : LegacyTokens.mutedL;
   Color get primary => dark ? LegacyTokens.primaryD : LegacyTokens.primaryL;
-  Color get onPrimary => dark ? LegacyTokens.onPrimaryD : LegacyTokens.onPrimaryL;
+  Color get onPrimary =>
+      dark ? LegacyTokens.onPrimaryD : LegacyTokens.onPrimaryL;
   Color get drawerBg => dark ? LegacyTokens.drawerD : LegacyTokens.drawerL;
   Color get portInfo => dark ? LegacyTokens.portInfoD : LegacyTokens.portInfoL;
 
@@ -30,32 +31,45 @@ class LegacyPalette {
   (Color, Color) status(String status) {
     switch (status) {
       case 'urgent':
-        return (dark ? LegacyTokens.urgentD : LegacyTokens.urgentL,
-            dark ? LegacyTokens.urgentTextD : LegacyTokens.urgentTextL);
-      case 'past_suggested':
-        return (dark ? LegacyTokens.pastSuggD : LegacyTokens.pastSuggL,
-            dark ? LegacyTokens.pastSuggTextD : LegacyTokens.pastSuggTextL);
+        return (
+          dark ? LegacyTokens.urgentD : LegacyTokens.urgentL,
+          dark ? LegacyTokens.urgentTextD : LegacyTokens.urgentTextL,
+        );
       case 'overdue':
-        return (dark ? LegacyTokens.overdueD : LegacyTokens.overdueL,
-            dark ? LegacyTokens.overdueTextD : LegacyTokens.overdueTextL);
+        return (
+          dark ? LegacyTokens.overdueD : LegacyTokens.overdueL,
+          dark ? LegacyTokens.overdueTextD : LegacyTokens.overdueTextL,
+        );
       case 'submitted':
-        return (dark ? LegacyTokens.submittedD : LegacyTokens.submittedL,
-            dark ? LegacyTokens.submittedTextD : LegacyTokens.submittedTextL);
+        return (
+          dark ? LegacyTokens.submittedD : LegacyTokens.submittedL,
+          dark ? LegacyTokens.submittedTextD : LegacyTokens.submittedTextL,
+        );
       case 'done':
-        return (dark ? LegacyTokens.doneD : LegacyTokens.doneL,
-            dark ? LegacyTokens.doneTextD : LegacyTokens.doneTextL);
+        return (
+          dark ? LegacyTokens.doneD : LegacyTokens.doneL,
+          dark ? LegacyTokens.doneTextD : LegacyTokens.doneTextL,
+        );
       case 'abandoned':
-        return (dark ? LegacyTokens.abandonedD : LegacyTokens.abandonedL,
-            dark ? LegacyTokens.abandonedTextD : LegacyTokens.abandonedTextL);
+        return (
+          dark ? LegacyTokens.abandonedD : LegacyTokens.abandonedL,
+          dark ? LegacyTokens.abandonedTextD : LegacyTokens.abandonedTextL,
+        );
       case 'open':
-        return (dark ? LegacyTokens.openD : LegacyTokens.openL,
-            dark ? LegacyTokens.openTextD : LegacyTokens.openTextL);
+        return (
+          dark ? LegacyTokens.openD : LegacyTokens.openL,
+          dark ? LegacyTokens.openTextD : LegacyTokens.openTextL,
+        );
       case 'not_started':
-        return (dark ? LegacyTokens.notStartedD : LegacyTokens.notStartedL,
-            dark ? LegacyTokens.notStartedTextD : LegacyTokens.notStartedTextL);
+        return (
+          dark ? LegacyTokens.notStartedD : LegacyTokens.notStartedL,
+          dark ? LegacyTokens.notStartedTextD : LegacyTokens.notStartedTextL,
+        );
       default: // submitting
-        return (dark ? LegacyTokens.submittingD : LegacyTokens.submittingL,
-            dark ? LegacyTokens.submittingTextD : LegacyTokens.submittingTextL);
+        return (
+          dark ? LegacyTokens.submittingD : LegacyTokens.submittingL,
+          dark ? LegacyTokens.submittingTextD : LegacyTokens.submittingTextL,
+        );
     }
   }
 
@@ -84,12 +98,10 @@ class LegacyPalette {
   List<Color>? countdownGradient(Competition c) {
     final d = c.countdown();
     final s = c.status();
-    if (s == 'submitted' || s == 'done') return LegacyTokens.cdDone;
+    if (s == 'submitted' || s == 'done') return null;
     if (s == 'abandoned') return null;
     if (d == 0) return LegacyTokens.cdToday;
-    if (d < 0) {
-      return s == 'overdue' ? null : LegacyTokens.cdSoon; // 已过临期线=amber 渐变
-    }
+    if (d < 0) return null;
     if (d <= 3) return LegacyTokens.cdToday;
     if (d <= 7) return LegacyTokens.cdUrgent;
     if (d <= 30) return LegacyTokens.cdSoon;
@@ -134,23 +146,25 @@ class LCountdownBadge extends StatelessWidget {
     } else if (s == 'abandoned') {
       text = '已放弃';
       flatBg = p.dark ? LegacyTokens.abandonedD : LegacyTokens.abandonedL;
-      flatFg = p.dark ? LegacyTokens.abandonedTextD : LegacyTokens.abandonedTextL;
+      flatFg = p.dark
+          ? LegacyTokens.abandonedTextD
+          : LegacyTokens.abandonedTextL;
     } else if (d == 0) {
-      text = '⏰ 今天截止！';
+      text = '今天截止';
     } else if (d < 0) {
-      if (s == 'overdue') {
-        text = '已过 ${-d} 天';
-        flatBg = p.dark ? LegacyTokens.overdueD : LegacyTokens.overdueL;
-        flatFg = p.dark ? LegacyTokens.overdueTextD : LegacyTokens.overdueTextL;
-      } else {
-        text = '⚠ 已过临期线 ${-d} 天';
-      }
+      text = '已截止 ${-d} 天';
+      flatBg = p.dark ? LegacyTokens.overdueD : LegacyTokens.overdueL;
+      flatFg = p.dark ? LegacyTokens.overdueTextD : LegacyTokens.overdueTextL;
     } else {
       text = '剩 $d 天';
     }
     return _pill(
       grad != null ? null : (flatBg ?? Colors.transparent),
-      grad != null ? Colors.white : flatFg ?? Colors.transparent,
+      grad == LegacyTokens.cdSoon
+          ? const Color(0xff412800)
+          : grad != null
+          ? Colors.white
+          : flatFg ?? p.text,
       text,
       gradient: grad,
     );
@@ -159,7 +173,12 @@ class LCountdownBadge extends StatelessWidget {
 
 /// 类别 chip（catColor 哈希）
 class LCatChip extends StatelessWidget {
-  const LCatChip({super.key, required this.p, required this.category, this.small = false});
+  const LCatChip({
+    super.key,
+    required this.p,
+    required this.category,
+    this.small = false,
+  });
   final LegacyPalette p;
   final String category;
   final bool small;
@@ -167,32 +186,50 @@ class LCatChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (bg, fg) = p.cat(category);
-    return _pill(bg, fg, category.isEmpty ? '未分类' : category,
-        fontSize: small ? 10 : 11);
+    return Tooltip(
+      message: category,
+      child: _pill(
+        bg,
+        fg,
+        category.isEmpty ? '未分类' : category,
+        fontSize: small ? 11 : 12,
+      ),
+    );
   }
 }
 
-Widget _pill(Color? bg, Color? fg, String text,
-    {List<Color>? gradient, double fontSize = 11.5, bool border = false}) {
+Widget _pill(
+  Color? bg,
+  Color? fg,
+  String text, {
+  List<Color>? gradient,
+  double fontSize = 11.5,
+  bool border = false,
+}) {
   return Container(
     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
     decoration: BoxDecoration(
-      gradient: gradient == null
-          ? null
-          : LinearGradient(colors: gradient),
+      gradient: gradient == null ? null : LinearGradient(colors: gradient),
       color: gradient == null ? bg : null,
       borderRadius: BorderRadius.circular(999),
       border: Border.all(
-          color: border
-              ? (fg ?? Colors.transparent).withValues(alpha: 0.35)
-              : Colors.transparent),
+        color: border
+            ? (fg ?? Colors.transparent).withValues(alpha: 0.35)
+            : Colors.transparent,
+      ),
     ),
-    child: Text(text,
-        style: TextStyle(
-            fontSize: fontSize,
-            color: fg,
-            fontWeight: FontWeight.w500,
-            height: 1.1)),
+    child: Text(
+      text,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      textAlign: TextAlign.center,
+      style: TextStyle(
+        fontSize: fontSize,
+        color: fg,
+        fontWeight: FontWeight.w500,
+        height: 1.35,
+      ),
+    ),
   );
 }
 
@@ -235,20 +272,26 @@ class LButton extends StatelessWidget {
       color: Colors.transparent,
       child: Ink(
         decoration: BoxDecoration(
-            color: bg,
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(color: p.hairline)),
+          color: bg,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: p.hairline),
+        ),
         child: InkWell(
           borderRadius: BorderRadius.circular(999),
           onTap: onPressed,
           child: Padding(
             padding: EdgeInsets.symmetric(
-                horizontal: dense ? 10 : 16, vertical: dense ? 5 : 8),
-            child: Text(label,
-                style: TextStyle(
-                    fontSize: dense ? 11.5 : 13,
-                    fontWeight: FontWeight.w600,
-                    color: fg)),
+              horizontal: dense ? 10 : 16,
+              vertical: dense ? 5 : 8,
+            ),
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: dense ? 11.5 : 13,
+                fontWeight: FontWeight.w600,
+                color: fg,
+              ),
+            ),
           ),
         ),
       ),
@@ -277,65 +320,90 @@ class LCard extends StatelessWidget {
             ? null
             : [
                 BoxShadow(
-                    color: const Color(0xFF0B2249).withValues(alpha: 0.05),
-                    blurRadius: 2,
-                    offset: const Offset(0, 1)),
+                  color: const Color(0xFF0B2249).withValues(alpha: 0.05),
+                  blurRadius: 2,
+                  offset: const Offset(0, 1),
+                ),
               ],
       ),
       child: onTap == null
           ? padding == null
-              ? child
-              : Padding(padding: padding!, child: child)
+                ? child
+                : Padding(padding: padding!, child: child)
           : InkWell(
               borderRadius: BorderRadius.circular(20),
               onTap: onTap,
-              child: Padding(padding: padding ?? EdgeInsets.zero, child: child)),
+              child: Padding(padding: padding ?? EdgeInsets.zero, child: child),
+            ),
     );
   }
 }
 
 /// 视图小节标题（h3 带蓝色竖条）
 class LSectionTitle extends StatelessWidget {
-  const LSectionTitle({super.key, required this.p, required this.title, this.trailing});
+  const LSectionTitle({
+    super.key,
+    required this.p,
+    required this.title,
+    this.trailing,
+  });
   final LegacyPalette p;
   final String title;
   final Widget? trailing;
 
   @override
   Widget build(BuildContext context) {
-    return Row(children: [
-      Container(
+    return Row(
+      children: [
+        Container(
           width: 4,
           height: 16,
           decoration: BoxDecoration(
-              color: p.primary, borderRadius: BorderRadius.circular(2))),
-      const SizedBox(width: 8),
-      Text(title,
+            color: p.primary,
+            borderRadius: BorderRadius.circular(2),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Text(
+          title,
           style: TextStyle(
-              fontSize: 16, fontWeight: FontWeight.w700, color: p.text)),
-      const Spacer(),
-      ?trailing,
-    ]);
+            fontSize: 16,
+            fontWeight: FontWeight.w700,
+            color: p.text,
+          ),
+        ),
+        const Spacer(),
+        ?trailing,
+      ],
+    );
   }
 }
 
 /// 数字/日期等宽文字（wenku8.css：数字保持无衬线 Segoe UI）
-TextStyle lMono(double size, {Color? color, FontWeight weight = FontWeight.w600}) {
+TextStyle lMono(
+  double size, {
+  Color? color,
+  FontWeight weight = FontWeight.w600,
+}) {
   return TextStyle(
-      fontFamily: 'Segoe UI',
-      fontFamilyFallback: LegacyTokens.monoFallback,
-      fontSize: size,
-      fontWeight: weight,
-      color: color);
+    fontFamily: 'Segoe UI',
+    fontFamilyFallback: LegacyTokens.monoFallback,
+    fontSize: size,
+    fontWeight: weight,
+    color: color,
+  );
 }
 
-/// 临期线日期颜色（原版列表口径：过期灰、≤3 红、≤7 橙、≤30 琥珀、其余绿）
-Color lSuggestedColor(int countdown, LegacyPalette p) {
+/// 官方截止日期颜色（过期灰、7 天内红、30 天内琥珀、其余绿）
+Color lDeadlineColor(int countdown, LegacyPalette p) {
   if (countdown < 0) return p.muted;
-  if (countdown <= 3) return const Color(0xFFE11D48);
-  if (countdown <= 7) return const Color(0xFFF43F5E);
-  if (countdown <= 30) return const Color(0xFFD97706);
-  return const Color(0xFF059669);
+  if (countdown <= urgentDays) {
+    return p.dark ? const Color(0xFFFDA4AF) : const Color(0xFFBE123C);
+  }
+  if (countdown <= 30) {
+    return p.dark ? const Color(0xFFFCD34D) : const Color(0xFF92400E);
+  }
+  return p.dark ? const Color(0xFF6EE7B7) : const Color(0xFF047857);
 }
 
 /// 旧版输入装饰（input 12px 圆角）
@@ -349,14 +417,17 @@ InputDecoration lInputDeco(LegacyPalette p, String hint, {Widget? prefixIcon}) {
     fillColor: p.card,
     contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
     border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
-        borderSide: BorderSide(color: p.hairline)),
+      borderRadius: BorderRadius.circular(12),
+      borderSide: BorderSide(color: p.hairline),
+    ),
     enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
-        borderSide: BorderSide(color: p.hairline)),
+      borderRadius: BorderRadius.circular(12),
+      borderSide: BorderSide(color: p.hairline),
+    ),
     focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
-        borderSide: BorderSide(color: p.primary, width: 1.4)),
+      borderRadius: BorderRadius.circular(12),
+      borderSide: BorderSide(color: p.primary, width: 1.4),
+    ),
   );
 }
 
@@ -364,7 +435,6 @@ extension LegacyPaletteOf on BuildContext {
   LegacyPalette get legacy =>
       LegacyPalette(Theme.of(this).brightness == Brightness.dark);
 }
-
 
 /// 抽屉文字刷出（motion_pack #3 等效）：块级错峰淡入+上移，总时长 420ms；
 /// 「减少动效」时直接显示。
@@ -385,9 +455,13 @@ class LegacyStaggerIn extends ConsumerStatefulWidget {
 class _LegacyStaggerInState extends ConsumerState<LegacyStaggerIn>
     with SingleTickerProviderStateMixin {
   late final AnimationController _ctrl = AnimationController(
-      vsync: this, duration: const Duration(milliseconds: 420));
-  late final Animation<double> _anim =
-      CurvedAnimation(parent: _ctrl, curve: Curves.easeOutCubic);
+    vsync: this,
+    duration: const Duration(milliseconds: 420),
+  );
+  late final Animation<double> _anim = CurvedAnimation(
+    parent: _ctrl,
+    curve: Curves.easeOutCubic,
+  );
 
   @override
   void initState() {
@@ -413,8 +487,10 @@ class _LegacyStaggerInState extends ConsumerState<LegacyStaggerIn>
     return FadeTransition(
       opacity: _anim,
       child: SlideTransition(
-        position: Tween<Offset>(begin: const Offset(0, 0.03), end: Offset.zero)
-            .animate(_anim),
+        position: Tween<Offset>(
+          begin: const Offset(0, 0.03),
+          end: Offset.zero,
+        ).animate(_anim),
         child: widget.child,
       ),
     );

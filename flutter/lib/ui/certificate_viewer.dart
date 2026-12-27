@@ -3,7 +3,13 @@
 library;
 
 import 'dart:io';
+
+import 'package:path/path.dart' as p;
+
+import 'package:file_selector/file_selector.dart';
+
 import 'dart:ui' as ui;
+
 import 'package:flutter/services.dart';
 
 import 'package:flutter/material.dart';
@@ -42,24 +48,90 @@ class _CertificateViewerPageState extends ConsumerState<CertificateViewerPage> {
   final TransformationController _transform = TransformationController();
   TapDownDetails? _doubleTapDetails;
   bool _copying = false;
+  bool _saving = false;
+  Future<void> _saveOriginal(String path, String name) async {
+    final dataDir = ref.read(repositoryProvider).dataDir;
+    setState(() => _saving = true);
+    try {
+      if (Platform.isAndroid) {
+        final saved = await const MethodChannel('workcalendar/storage')
+            .invokeMethod<bool>('saveAs', {'path': path});
+        if (saved != true) return;
+      } else {
+        final target = await getSaveLocation(
+          suggestedName: name,
+          confirmButtonText: '另存原件',
+        );
+        if (target == null) return;
+        final output = File(target.path);
+        final parent = await output.parent.resolveSymbolicLinks();
+        final root = await Directory(dataDir).resolveSymbolicLinks();
+        if (p.equals(root, parent) ||
+            p.isWithin(root, parent) ||
+            await Link(target.path).exists()) {
+          throw StateError('请另存到数据目录以外的普通文件');
+        }
+        if (await output.exists()) {
+          if (await FileSystemEntity.identical(path, target.path)) {
+            throw StateError('请选择原件以外的位置');
+          }
+          if (!mounted ||
+              await confirmDialog(
+                    context,
+                    '覆盖已存在的文件？',
+                    '仅覆盖选中的目标文件，不改变当前记录。',
+                  ) !=
+                  true) {
+            return;
+          }
+        }
+        await File(path).copy(target.path);
+      }
+      if (mounted) showSnack(context, '凭证原件已另存');
+    } catch (e) {
+      if (mounted) showSnack(context, '另存失败：$e', error: true);
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
   Future<void> _copyImage(String path) async {
     setState(() => _copying = true);
     try {
-      final codec = await ui.instantiateImageCodec(await File(path).readAsBytes());
+      if (Platform.isAndroid) {
+        await const MethodChannel('workcalendar/storage')
+            .invokeMethod<bool>('copyImage', {'path': path});
+        if (mounted) showSnack(context, '已复制图片');
+        return;
+      }
+      final codec = await ui.instantiateImageCodec(
+        await File(path).readAsBytes(),
+      );
       final frame = await codec.getNextFrame();
       codec.dispose();
       try {
-        final data = await frame.image.toByteData(format: ui.ImageByteFormat.rawStraightRgba);
+        final data = await frame.image.toByteData(
+          format: ui.ImageByteFormat.rawStraightRgba,
+        );
         if (data == null) throw StateError('无法解码图片');
-        await const MethodChannel('workcalendar/image_clipboard').invokeMethod<void>('copyRgba', {
-          'width': frame.image.width, 'height': frame.image.height,
-          'bytes': data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
-        });
-      } finally { frame.image.dispose(); }
+        await const MethodChannel('workcalendar/image_clipboard')
+            .invokeMethod<void>('copyRgba', {
+              'width': frame.image.width,
+              'height': frame.image.height,
+              'bytes': data.buffer.asUint8List(
+                data.offsetInBytes,
+                data.lengthInBytes,
+              ),
+            });
+      } finally {
+        frame.image.dispose();
+      }
       if (mounted) showSnack(context, '图片已复制，可直接粘贴');
     } catch (e) {
       if (mounted) showSnack(context, '复制失败：$e', error: true);
-    } finally { if (mounted) setState(() => _copying = false); }
+    } finally {
+      if (mounted) setState(() => _copying = false);
+    }
   }
 
   @override
@@ -112,9 +184,18 @@ class _CertificateViewerPageState extends ConsumerState<CertificateViewerPage> {
       appBar: AppBar(
         title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
-          if (Platform.isWindows && exists && isImage)
-            IconButton(tooltip: '复制图片', icon: const Icon(Icons.copy),
-              onPressed: _copying ? null : () => _copyImage(path)),
+          if (exists)
+            IconButton(
+              tooltip: '另存原件',
+              icon: const Icon(Icons.save_alt),
+              onPressed: _saving ? null : () => _saveOriginal(path, name),
+            ),
+          if ((Platform.isWindows || Platform.isAndroid) && exists && isImage)
+            IconButton(
+              tooltip: '复制图片',
+              icon: const Icon(Icons.copy),
+              onPressed: _copying ? null : () => _copyImage(path),
+            ),
           IconButton(
             tooltip: '外部打开',
             icon: const Icon(Icons.open_in_new),
@@ -145,7 +226,11 @@ class _CertificateViewerPageState extends ConsumerState<CertificateViewerPage> {
                       maxScale: 8,
                       child: Center(
                         child: Image.file(
-                          File(File('$path.preview.jpg').existsSync() ? '$path.preview.jpg' : path),
+                          File(
+                            File('$path.preview.jpg').existsSync()
+                                ? '$path.preview.jpg'
+                                : path,
+                          ),
                           cacheWidth: 1600,
                           errorBuilder: (_, _, _) => EmptyView(
                             icon: Icons.broken_image_outlined,

@@ -1,9 +1,11 @@
 /// 比赛新建/编辑表单。校验规则与领域层一致：
-/// name/deadline 必填；报名区间不得倒置；临期线不得晚于截止；里程碑不得晚于截止。
+/// 比赛名称与官方截止日期必填，报名区间不得倒置。
 library;
 
 import 'package:flutter/material.dart';
+
 import 'direction_picker.dart';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../domain/models.dart';
@@ -34,16 +36,14 @@ class _CompetitionEditPageState extends ConsumerState<CompetitionEditPage> {
   late final TextEditingController _deadlineNote;
   late final TextEditingController _requirements;
   late final TextEditingController _notes;
-  late final TextEditingController _bufferDays;
 
   DateTime? _deadline;
-  DateTime? _suggested;
   DateTime? _signupStart;
   DateTime? _signupEnd;
   String? _override;
-  bool _useSuggested = false;
   List<(TextEditingController, DateTime?)> _milestones = [];
 
+  bool _attempted = false;
   final _formKey = GlobalKey<FormState>();
   String _initialSnapshot = '';
   bool _bypassPop = false; // 确认放弃后放行 pop
@@ -61,13 +61,10 @@ class _CompetitionEditPageState extends ConsumerState<CompetitionEditPage> {
       _deadlineNote.text,
       _requirements.text,
       _notes.text,
-      _bufferDays.text,
       dateIso(_deadline),
-      dateIso(_suggested),
       dateIso(_signupStart),
       dateIso(_signupEnd),
       _override ?? '',
-      _useSuggested ? '1' : '0',
       for (final (ctrl, d) in _milestones) '${ctrl.text}|${dateIso(d)}',
     ].join('');
   }
@@ -84,22 +81,19 @@ class _CompetitionEditPageState extends ConsumerState<CompetitionEditPage> {
     _organizer = TextEditingController(text: c?.organizer ?? '');
     _website = TextEditingController(text: c?.website ?? '');
     _category = TextEditingController(text: c?.category ?? '');
-    _directions = (c?.extra['directions'] as List? ?? []).map((v)=>'$v').toSet();
+    _directions = (c?.extra['directions'] as List? ?? [])
+        .map((v) => '$v')
+        .toSet();
     _tags = TextEditingController(
       text: c?.tags.map((t) => '$t').join(', ') ?? '',
     );
     _deadlineNote = TextEditingController(text: c?.deadlineNote ?? '');
     _requirements = TextEditingController(text: c?.requirements ?? '');
     _notes = TextEditingController(text: c?.notes ?? '');
-    _bufferDays = TextEditingController(
-      text: c?.deadlineBufferDays?.toString() ?? '',
-    );
     _deadline = c?.deadline;
-    _suggested = c?.suggestedDeadline;
     _signupStart = c?.signupStart;
     _signupEnd = c?.signupEnd;
     _override = c?.statusOverride;
-    _useSuggested = c?.suggestedDeadline != null;
     _milestones = [
       for (final m in c?.milestones ?? const <Milestone>[])
         (TextEditingController(text: m.name), m.date),
@@ -114,7 +108,6 @@ class _CompetitionEditPageState extends ConsumerState<CompetitionEditPage> {
       _deadlineNote,
       _requirements,
       _notes,
-      _bufferDays,
       ..._milestones.map((m) => m.$1),
     ]) {
       ctrl.addListener(_onFieldChanged);
@@ -132,7 +125,6 @@ class _CompetitionEditPageState extends ConsumerState<CompetitionEditPage> {
       _deadlineNote,
       _requirements,
       _notes,
-      _bufferDays,
       ..._milestones.map((m) => m.$1),
     ]) {
       c.dispose();
@@ -149,14 +141,14 @@ class _CompetitionEditPageState extends ConsumerState<CompetitionEditPage> {
   }
 
   Future<void> _save() async {
-    if (!_formKey.currentState!.validate()) return;
-    // 领域级复核（日期逻辑），给出可读错误
-    if (_suggested != null &&
-        _deadline != null &&
-        _suggested!.isAfter(_deadline!)) {
-      showSnack(context, '临期线不能晚于官方截止', error: true);
+    setState(() => _attempted = true);
+    if (!_formKey.currentState!.validate() ||
+        _name.text.trim().isEmpty ||
+        _deadline == null) {
+      showSnack(context, '请填写比赛名称和官方截止日期', error: true);
       return;
     }
+    // 领域级复核（日期逻辑），给出可读错误
     if (_signupStart != null &&
         _signupEnd != null &&
         _signupStart!.isAfter(_signupEnd!)) {
@@ -164,19 +156,24 @@ class _CompetitionEditPageState extends ConsumerState<CompetitionEditPage> {
       return;
     }
     final c =
-        widget.existing ?? Competition(id: '', name: '', deadline: today());
+        widget.existing?.copyWith() ??
+        Competition(id: '', name: '', deadline: today());
     c.name = _name.text.trim();
     c.deadline = _deadline!;
-    c.suggestedDeadline = _useSuggested ? _suggested : null;
-    c.deadlineBufferDays = int.tryParse(
-      _bufferDays.text.trim(),
-    ); // null/非法 → 默认缓冲
+    if (_milestones.any((m) => m.$1.text.trim().isEmpty || m.$2 == null)) {
+      showSnack(context, '请补全里程碑的名称和日期，或删除空行', error: true);
+      return;
+    }
     c.milestones = [
       for (final (ctrl, d) in _milestones)
         if (d != null) Milestone(name: ctrl.text.trim(), date: d),
     ];
     c.category = _category.text.trim();
-    if (_directions.isEmpty) { c.extra.remove('directions'); } else { c.extra['directions'] = _directions.toList(); }
+    if (_directions.isEmpty) {
+      c.extra.remove('directions');
+    } else {
+      c.extra['directions'] = _directions.toList();
+    }
     c.organizer = _organizer.text.trim();
     c.website = _website.text.trim();
     c.signupStart = _signupStart;
@@ -190,10 +187,15 @@ class _CompetitionEditPageState extends ConsumerState<CompetitionEditPage> {
     c.notes = _notes.text.trim();
     c.statusOverride = _override;
     if (widget.existing == null) {
-      c.id = makeCompId(c.name, c.deadline);
+      c.id = newRecordId('c');
       c.source = 'manual';
     }
-    await ref.read(libraryProvider.notifier).saveComp(c);
+    try {
+      await ref.read(libraryProvider.notifier).saveComp(c);
+    } catch (e) {
+      if (mounted) appToast('保存未完成：$e', error: true);
+      return;
+    }
     appToast('已保存「${c.name}」');
     if (mounted) _leave();
   }
@@ -223,7 +225,9 @@ class _CompetitionEditPageState extends ConsumerState<CompetitionEditPage> {
           title: Row(
             children: [
               Text(isNew ? '添加比赛' : '编辑比赛'),
-              if (_dirty) ...[
+              if (_dirty &&
+                  MediaQuery.sizeOf(context).width >=
+                      360 * MediaQuery.textScalerOf(context).scale(1)) ...[
                 const SizedBox(width: 10),
                 Container(
                   padding: const EdgeInsets.symmetric(
@@ -289,87 +293,46 @@ class _CompetitionEditPageState extends ConsumerState<CompetitionEditPage> {
                 label: '官方截止 *',
                 value: _deadline,
                 onPick: (d) => setState(() => _deadline = d),
-                validator: (d) => d == null ? '截止日期必填' : null,
+                validator: (d) => _attempted && d == null ? '截止日期必填' : null,
               ),
               const SizedBox(height: 12),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('单独设置临期线'),
-                subtitle: const Text('关闭时按 截止 − 缓冲天数 自动计算'),
-                value: _useSuggested,
-                onChanged: (v) => setState(() {
-                  _useSuggested = v;
-                  if (v && _suggested == null && _deadline != null) {
-                    _suggested = _deadline!.subtract(
-                      const Duration(days: defaultBufferDays),
-                    );
-                  }
-                }),
-              ),
-              if (_useSuggested)
-                _DateField(
-                  label: '临期线',
-                  value: _suggested,
-                  onPick: (d) => setState(() => _suggested = d),
-                ),
-              if (!_useSuggested)
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: SizedBox(
-                    width: 180,
-                    child: TextFormField(
-                      controller: _bufferDays,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(
-                        labelText: '缓冲天数（默认 $defaultBufferDays）',
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-                  ),
-                ),
+              const Text('按官网日期填写。提前 7 天预警，截止日期不变。'),
               const SizedBox(height: 12),
-              Row(
+              ResponsiveFieldPair(
                 children: [
-                  Expanded(
-                    child: _DateField(
-                      label: '报名开始',
-                      value: _signupStart,
-                      onPick: (d) => setState(() => _signupStart = d),
-                    ),
+                  _DateField(
+                    label: '报名开始',
+                    value: _signupStart,
+                    onPick: (d) => setState(() => _signupStart = d),
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: _DateField(
-                      label: '报名结束',
-                      value: _signupEnd,
-                      onPick: (d) => setState(() => _signupEnd = d),
-                    ),
+                  _DateField(
+                    label: '报名结束',
+                    value: _signupEnd,
+                    onPick: (d) => setState(() => _signupEnd = d),
                   ),
                 ],
               ),
               const SizedBox(height: 12),
-              DirectionPicker(selected: _directions, onChanged: (v) => setState(() => _directions = v)),
-                const SizedBox(height: 12),
-                              Row(
+              DirectionPicker(
+                selected: _directions,
+                onChanged: (v) => setState(() => _directions = v),
+              ),
+              const SizedBox(height: 12),
+              ResponsiveFieldPair(
                 children: [
-                  Expanded(
-                    child: TextFormField(
-                      controller: _category,
-                      decoration: const InputDecoration(
-                        labelText: '类别',
-                        hintText: '视觉传达 / 工业设计 / …',
-                        border: OutlineInputBorder(),
-                      ),
+                  TextFormField(
+                    controller: _category,
+                    decoration: const InputDecoration(
+                      labelText: '类别',
+                      hintText: '视觉传达 / 工业设计 / …',
+                      border: OutlineInputBorder(),
                     ),
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: TextFormField(
-                      controller: _organizer,
-                      decoration: const InputDecoration(
-                        labelText: '主办方',
-                        border: OutlineInputBorder(),
-                      ),
+                  TextFormField(
+                    controller: _organizer,
+                    decoration: const InputDecoration(
+                      labelText: '主办方',
+                      border: OutlineInputBorder(),
                     ),
                   ),
                 ],
@@ -395,6 +358,7 @@ class _CompetitionEditPageState extends ConsumerState<CompetitionEditPage> {
                 controller: _deadlineNote,
                 decoration: const InputDecoration(
                   labelText: '截止说明',
+                  hintText: '官网注明的具体时间、时区等',
                   border: OutlineInputBorder(),
                 ),
               ),
@@ -419,10 +383,11 @@ class _CompetitionEditPageState extends ConsumerState<CompetitionEditPage> {
                 ),
               ),
               const SizedBox(height: 16),
-              Row(
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   Text('里程碑', style: Theme.of(context).textTheme.titleMedium),
-                  const Spacer(),
                   TextButton.icon(
                     onPressed: () => setState(() {
                       final ctrl = TextEditingController();
@@ -435,10 +400,11 @@ class _CompetitionEditPageState extends ConsumerState<CompetitionEditPage> {
                 ],
               ),
               for (var i = 0; i < _milestones.length; i++)
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextFormField(
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: ResponsiveFieldPair(
+                    children: [
+                      TextFormField(
                         controller: _milestones[i].$1,
                         decoration: InputDecoration(
                           labelText: '里程碑 ${i + 1} 名称',
@@ -446,10 +412,7 @@ class _CompetitionEditPageState extends ConsumerState<CompetitionEditPage> {
                           border: const OutlineInputBorder(),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: _DateField(
+                      _DateField(
                         label: '日期',
                         value: _milestones[i].$2,
                         dense: true,
@@ -457,22 +420,23 @@ class _CompetitionEditPageState extends ConsumerState<CompetitionEditPage> {
                           _milestones[i] = (_milestones[i].$1, d);
                         }),
                       ),
-                    ),
-                    IconButton(
-                      tooltip: '删除里程碑',
-                      icon: const Icon(Icons.remove_circle_outline),
-                      onPressed: () => setState(() {
-                        final removed = _milestones.removeAt(i);
-                        removed.$1.dispose();
-                      }),
-                    ),
-                  ],
+                      IconButton(
+                        tooltip: '删除里程碑',
+                        icon: const Icon(Icons.remove_circle_outline),
+                        onPressed: () => setState(() {
+                          final removed = _milestones.removeAt(i);
+                          removed.$1.dispose();
+                        }),
+                      ),
+                    ],
+                  ),
                 ),
               const SizedBox(height: 16),
               DropdownButtonFormField<String>(
+                isExpanded: true,
                 initialValue: _override,
                 decoration: const InputDecoration(
-                  labelText: '人工状态标记（可选，优先于自动状态）',
+                  labelText: '人工状态（可选）',
                   border: OutlineInputBorder(),
                 ),
                 items: [
@@ -530,10 +494,20 @@ class _DateField extends StatelessWidget {
           final picked = await showDatePicker(
             context: context,
             initialDate: value ?? now,
-            firstDate: DateTime(now.year - 5),
-            lastDate: DateTime(now.year + 10),
+            firstDate: DateTime(
+              value != null && value!.year < now.year - 5
+                  ? value!.year
+                  : now.year - 5,
+            ),
+            lastDate: DateTime(
+              value != null && value!.year > now.year + 10
+                  ? value!.year
+                  : now.year + 10,
+              12,
+              31,
+            ),
           );
-          if (picked != null) onPick(picked);
+          if (picked != null && context.mounted) onPick(picked);
         },
         child: Row(
           children: [

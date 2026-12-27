@@ -11,7 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../state/providers.dart';
 import 'exchange_page.dart';
 
-const appVersion = '1.0.0-alpha.5+31';
+const appVersion = '1.0.0-alpha.11+37';
 
 class SettingsPage extends ConsumerWidget {
   const SettingsPage({super.key});
@@ -38,7 +38,7 @@ class SettingsPage extends ConsumerWidget {
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
         children: [
           ListTile(leading: const Icon(Icons.sync), title: const Text('设备配对与数据同步'),
-            subtitle: const Text('配对批准后合并传输记录与凭证'),
+            subtitle: const Text('扫码配对 · 预览凭证 · 合并拉取或推送'),
             onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SyncPage()))),
 
           ListTile(leading: const Icon(Icons.smart_toy_outlined),
@@ -48,7 +48,8 @@ class SettingsPage extends ConsumerWidget {
 
           Text('外观', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 8),
-          Card(
+          if(uiMode=='legacy')Card(child:SwitchListTile(title:const Text('深色模式'),value:ref.watch(legacyDarkProvider),onChanged:(v)=>ref.read(legacyDarkProvider.notifier).set(v)))
+          else Card(
             child: RadioGroup<ThemeMode>(
               groupValue: mode,
               onChanged: (v) {
@@ -104,14 +105,14 @@ class SettingsPage extends ConsumerWidget {
                         selected: uiMode == 'legacy',
                         showCheckmark: false,
                         avatar: _LegacyThumb(),
-                        label: const Text('旧版界面'),
+                        label: Text('旧版界面'),
                         onSelected: (_) => uiModeNotifier.set(
                             uiMode == 'legacy' ? 'design' : 'legacy'),
                       ),
                     ],
                   ),
                 ),
-                SwitchListTile(
+                if(uiMode!='legacy')SwitchListTile(
                   title: const Text('思源宋体'),
                   subtitle: const Text('wenku8 风格的衬线正文（OFL 开源字体）'),
                   value: serif,
@@ -164,7 +165,7 @@ class SettingsPage extends ConsumerWidget {
                   _reportRow(
                     context,
                     '数据完整性',
-                    report.mainRecovered || report.awardsRecovered
+                    report.skippedComps+report.skippedAwards>0||report.notes.any((v)=>v.contains('⚠'))?'存在异常，写入受保护':report.mainRecovered || report.awardsRecovered
                         ? '曾有文件损坏，已自动从备份恢复'
                         : '正常',
                   ),
@@ -194,7 +195,7 @@ class SettingsPage extends ConsumerWidget {
                 ListTile(
                   leading: const Icon(Icons.info_outline),
                   title: const Text('工作日历（Flutter 重构版）'),
-                  subtitle: const Text('版本 $appVersion · 本地优先，数据完全存本机'),
+                  subtitle: const Text('版本 $appVersion · 本地优先，离线存储，AI 与同步按需联网'),
                 ),
                 ListTile(
                   leading: const Icon(Icons.description_outlined),
@@ -220,12 +221,12 @@ class SettingsPage extends ConsumerWidget {
           ),
           const SizedBox(height: 16),
           Text(
-            '本版未包含（重构范围说明见交付报告）',
+            '预览版使用说明',
             style: TextStyle(fontSize: 12, color: scheme.outline),
           ),
           const SizedBox(height: 4),
           Text(
-            'AI 助手 · 局域网同步 · 应用内自动更新 · 系统通知 · 月历视图',
+            'AI 助手需配置服务商。局域网同步需电脑批准。软件更新使用独立预览渠道。当前仅提供应用内截止提醒，暂不发送系统通知。',
             style: TextStyle(fontSize: 12, color: scheme.outline),
           ),
         ],

@@ -29,6 +29,8 @@ void main() {
       }
     });
     repo = await WcRepository.open(dir.path);
+    // Exercise the optional design interface, including switching to classic.
+    await writeAppSetting(repo,'ui_mode','design');
     await repo.upsertComp(
       Competition.fromLegacyJson({
         'name': '冒烟测试大赛',
@@ -194,8 +196,8 @@ void main() {
     await tester.tap(find.text('时间线'));
     await tester.pumpAndSettle();
     expect(find.textContaining('窗口'), findsWidgets);
-    expect(find.text('准备期'), findsOneWidget);
-    expect(find.text('提交期'), findsOneWidget);
+    expect(find.text('距截止'), findsOneWidget);
+    expect(find.text('官方截止（方块）'), findsOneWidget);
     // 冒烟数据 1 条比赛 → 甘特里应可见
     expect(find.text('冒烟测试大赛'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -238,12 +240,12 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('设置'));
     await tester.pumpAndSettle();
-    expect(find.text('💾 数据管理'), findsOneWidget);
-    expect(find.text('📥 导入比赛（JSON / Markdown）'), findsOneWidget);
+    expect(find.text('数据管理'), findsOneWidget);
+    expect(find.text('导入比赛（JSON / Markdown）'), findsOneWidget);
     expect(find.text('设备配对与数据同步'), findsOneWidget);
-    expect(find.text('🖼️ 外观'), findsOneWidget);
-    expect(find.text('🎨 偏好'), findsOneWidget);
-    expect(find.text('ℹ️ 关于'), findsOneWidget);
+    expect(find.text('外观'), findsOneWidget);
+    expect(find.text('偏好'), findsOneWidget);
+    expect(find.text('关于'), findsOneWidget);
     // 同步按钮如实禁用
     expect(
         tester

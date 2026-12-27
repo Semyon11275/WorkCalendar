@@ -146,7 +146,7 @@ class ApiHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
-        # CORS：允许手机 App / 局域网浏览器跨域访问（同步与预览用）
+        # 同源网页和已配对的原生客户端使用，不开放跨域网页权限。
         self.send_header("X-Content-Type-Options", "nosniff")
         if getattr(self, "issue_cookie", False):
             self.send_header("Set-Cookie", "wc_session=" + self.app.browser_session + "; HttpOnly; SameSite=Strict; Path=/certificates/")
@@ -300,6 +300,7 @@ class ApiHandler(BaseHTTPRequestHandler):
         with open(fpath, "rb") as f:
             data = f.read()
         self.send_response(200)
+        self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Type", ctype + ("; charset=utf-8" if ctype.startswith("text") else ""))
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
@@ -689,6 +690,8 @@ class ApiHandler(BaseHTTPRequestHandler):
         if not isinstance(records, list):
             return self._send_error(400, "competitions 必须是数组")
         if mode == "replace":
+            if not records or not all(isinstance(r, dict) for r in records):
+                return self._send_error(400, "替换需要非空且有效的比赛列表")
             from .importer import new_report
             report = new_report()
             parsed = []
@@ -699,9 +702,9 @@ class ApiHandler(BaseHTTPRequestHandler):
                 except ValidationError as e:
                     errors.append({"name": str(raw.get("name", "?")), "reason": str(e)})
             store = self.app.store
-            if parsed:
-                comps = {c.id: c for c in parsed}
-                store.replace_all(comps)
+            if errors or len({c.id for c in parsed}) != len(records):
+                return self._send_error(400, "替换包含无效或重复比赛，未写入")
+            store.replace_all({c.id: c for c in parsed})
             report["added"] = len(parsed)
             report["errors"] = errors
             self._send(200, {"ok": not errors, "report": dict(report), "total": len(parsed)})
@@ -911,16 +914,16 @@ class ApiHandler(BaseHTTPRequestHandler):
             try:
                 result = aimod.chat(self.app.ai_cfg.load(), self.app.store, messages,
                                     on_status=lambda t: job.update({"status": t}))
-                job.update({"running": False, "result": {"ok": True, **result}})
+                job.update({"running": False, "ts": time.time(), "result": {"ok": True, **result}})
             except RuntimeError as e:
-                job.update({"running": False, "result": {"ok": False, "error": str(e), "trace": []}})
+                job.update({"running": False, "ts": time.time(), "result": {"ok": False, "error": str(e), "trace": []}})
             except Exception as e:
                 import traceback
                 try:
                     self.app.store.error(f"AI 异步调用失败: {e}", traceback.format_exc())
                 except Exception:
                     pass
-                job.update({"running": False,
+                job.update({"running": False, "ts": time.time(),
                             "result": {"ok": False, "error": f"内部错误: {e}", "trace": []}})
         threading.Thread(target=_worker, daemon=True).start()
         self._send(200, {"ok": True, "job_id": job_id})
@@ -934,7 +937,7 @@ class ApiHandler(BaseHTTPRequestHandler):
             job = self.app.ai_jobs.get(job_id)
             # 清理 10 分钟前的旧任务
             now = time.time()
-            for k in [k for k, v in self.app.ai_jobs.items() if now - v["ts"] > 600]:
+            for k in [k for k, v in self.app.ai_jobs.items() if not v.get("running") and now - v["ts"] > 600]:
                 self.app.ai_jobs.pop(k, None)
         if not job:
             return self._send_error(404, "任务不存在或已过期")
@@ -1005,8 +1008,8 @@ class ApiHandler(BaseHTTPRequestHandler):
         """全量导出（同步用，GET /api/export_all）：比赛 + 获奖，含原始字段（不含计算字段）。"""
         if method != "GET":
             return self._send_error(405, "仅支持 GET")
-        if not self._check_sync_token():
-            return self._send_error(401, "请先扫码配对", code="E_PAIR")
+        if not self._check_token():
+            return self._send_error(401, "需要本机凭据或配对授权", code="E_PAIR")
         store = self.app.store
         self._send(200, {
             "ok": True,
@@ -1040,23 +1043,22 @@ class ApiHandler(BaseHTTPRequestHandler):
             return a
 
         if mode == "replace":
-            comp_map = {}
-            for raw in comps_in:
-                try:
-                    c = _parse_comp(raw)
-                    comp_map[c.id] = c
-                except Exception:  # noqa: BLE001 —— 单条失败不中断
-                    rep["competitions"]["skipped"] += 1
+            if not isinstance(comps_in, list) or not isinstance(awards_in, list) or not (comps_in or awards_in):
+                return self._send_error(400, "空数据或非法列表不能替换本地库")
+            if (not comps_in and store.all()) or (not awards_in and store.all_awards()):
+                return self._send_error(400, "不能用缺失或空列表清空已有记录")
+            if not all(isinstance(row, dict) for row in comps_in + awards_in):
+                return self._send_error(400, "整表替换包含非法记录")
+            comps = [Competition.from_dict(row) for row in comps_in]
+            awards = [Award.from_dict(row) for row in awards_in]
+            comp_map = {c.id: c for c in comps}
+            aw_map = {a.id: a for a in awards}
+            if len(comp_map) != len(comps) or len(aw_map) != len(awards):
+                return self._send_error(400, "整表替换包含重复 ID")
+            store.backup_now()
             store.replace_all(comp_map)
-            rep["competitions"]["added"] = len(comp_map)
-            aw_map = {}
-            for raw in awards_in:
-                try:
-                    a = _parse_award(raw)
-                    aw_map[a.id] = a
-                except Exception:  # noqa: BLE001
-                    rep["awards"]["skipped"] += 1
             store.save_awards(aw_map)
+            rep["competitions"]["added"] = len(comp_map)
             rep["awards"]["added"] = len(aw_map)
         else:
             keep_comps, keep_awards = [], []
