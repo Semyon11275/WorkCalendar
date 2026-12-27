@@ -39,61 +39,48 @@ class SyncService {
       if (!Platform.isWindows) {
         throw UnsupportedError('请用 Windows 端开启接收，在手机端连接电脑');
       }
-      final dir = await Directory.systemTemp.createTemp('wc-tls-');
-      try {
-        final cert = File('${dir.path}/cert.pem'),
-            key = File('${dir.path}/key.pem');
-        final exe =
-            [
-              r'D:\Git\mingw64\bin\openssl.exe',
-              r'C:\Program Files\Git\mingw64\bin\openssl.exe',
-              r'C:\Program Files\OpenSSL-Win64\bin\openssl.exe',
-            ].firstWhere(
-              (v) => File(v).existsSync(),
-              orElse: () =>
-                  throw StateError('未找到 OpenSSL，请安装 Git for Windows 或 OpenSSL'),
-            );
-        final proc = await Process.run(exe, [
-          'req',
-          '-x509',
-          '-newkey',
-          'rsa:2048',
-          '-nodes',
-          '-keyout',
-          key.path,
-          '-out',
-          cert.path,
-          '-days',
-          '1',
-          '-subj',
-          '/CN=WorkCalendar',
-        ]);
-        if (proc.exitCode != 0) throw StateError('无法创建本次同步证书');
-        final pem = await cert.readAsString();
-        pin = sha256
-            .convert(
-              base64Decode(
-                pem
-                    .split('\n')
-                    .where((l) => !l.startsWith('---'))
-                    .map((l) => l.trim())
-                    .join(),
-              ),
-            )
-            .toString();
-        final ctx = SecurityContext()
-          ..useCertificateChain(cert.path)
-          ..usePrivateKey(key.path);
-        server = await HttpServer.bindSecure(
-          secureLoopback
-              ? InternetAddress.loopbackIPv4
-              : InternetAddress.anyIPv4,
-          0,
-          ctx,
+      // Generate an ephemeral TLS identity in memory. Never install a CA,
+      // persist a private key, or look up executables in the working directory.
+      const script = r'''
+$ErrorActionPreference='Stop'
+$key=[System.Security.Cryptography.RSACng]::new(2048)
+try {
+  $request=[System.Security.Cryptography.X509Certificates.CertificateRequest]::new(
+    'CN=WorkCalendar',$key,[System.Security.Cryptography.HashAlgorithmName]::SHA256,
+    [System.Security.Cryptography.RSASignaturePadding]::Pkcs1)
+  $now=[DateTimeOffset]::UtcNow
+  $cert=$request.CreateSelfSigned($now.AddMinutes(-5),$now.AddDays(1))
+  try {
+    [Console]::WriteLine([Convert]::ToBase64String($cert.RawData))
+    [Console]::WriteLine([Convert]::ToBase64String($cert.Export(
+      [System.Security.Cryptography.X509Certificates.X509ContentType]::Pfx,$env:WC_SESSION_PASS)))
+  } finally { $cert.Dispose() }
+} finally { $key.Dispose() }
+''';
+      final executable =
+          '${Platform.environment['SystemRoot']}' +
+          r'\System32\WindowsPowerShell\v1.0\powershell.exe';
+      final password = agent.secret();
+      final proc = await Process.run(
+        executable,
+        ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script],
+        environment: {'WC_SESSION_PASS': password},
+      ).timeout(const Duration(seconds: 30));
+      final lines = const LineSplitter().convert(proc.stdout as String);
+      if (proc.exitCode != 0 || lines.length != 2)
+        throw StateError(
+          '无法创建本次同步证书，请检查 Windows PowerShell 和 .NET Framework 4.8',
         );
-      } finally {
-        await dir.delete(recursive: true);
-      }
+      pin = sha256.convert(base64Decode(lines.first)).toString();
+      final identity = base64Decode(lines.last);
+      final ctx = SecurityContext()
+        ..useCertificateChainBytes(identity, password: password)
+        ..usePrivateKeyBytes(identity, password: password);
+      server = await HttpServer.bindSecure(
+        secureLoopback ? InternetAddress.loopbackIPv4 : InternetAddress.anyIPv4,
+        0,
+        ctx,
+      );
     }
     server!.listen((r) {
       unawaited(_handle(r));

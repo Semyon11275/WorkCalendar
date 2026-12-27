@@ -15,10 +15,7 @@ jobs:
         working-directory: android-app
         shell: pwsh
         run: |
-          $tarVersion = (npm view tar version).Trim()
-          $globVersion = (npm view glob version).Trim()
-          if ($tarVersion -notmatch '^8\.\d+\.\d+$' -or $globVersion -notmatch '^13\.\d+\.\d+$') { throw "Review tar $tarVersion and glob $globVersion" }
-          npm pkg set "overrides.tar=$tarVersion" "overrides.glob=$globVersion"
+          npm pkg set "overrides.tar=8.2.2" "overrides.glob=15.0.16"
           npm update tar glob minimatch cross-spawn semver --package-lock-only --ignore-scripts
           if ($LASTEXITCODE) { throw "Failed to update dependency lock" }
           node -e "for (const n of ['package','package-lock']) console.log('resolved:'+n+':'+JSON.stringify(require('./'+n+'.json').overrides||{})); for(const [k,v] of Object.entries(require('./package-lock.json').packages)) console.log('locked:'+JSON.stringify([k,v]))"

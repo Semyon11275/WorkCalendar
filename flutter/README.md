@@ -29,7 +29,7 @@ Windows x64 与 Android ARM64 独立开发预览。分发包不附个人记录�
 
 ## 重建
 
-使用 Flutter 3.47.7、Dart 3.13.5。Windows 安装 Visual Studio 桌面 C++ 工具，并把标准 SQLite x64 动态库所在目录加入 PATH 和 WC_SQLITE_DIR。可用 Python 3.13 x64 的 DLLs 目录。局域网接收端需要 Git for Windows 或 OpenSSL。Android 使用 JDK 21、Android SDK 36。项目仅配置 preview 渠道及测试签名。
+使用 Flutter 3.47.7、Dart 3.13.5。Windows 安装 Visual Studio 桌面 C++ 工具，并把标准 SQLite x64 动态库所在目录加入 PATH 和 WC_SQLITE_DIR。可用 Python 3.13 x64 的 DLLs 目录。Windows 局域网接收端使用系统自带的 Windows PowerShell 和 .NET Framework 4.8 在内存中生成临时证书，无需单独安装 OpenSSL。Android 使用 JDK 21、Android SDK 36。项目仅配置 preview 渠道及测试签名。
 
 ```
 flutter pub get
