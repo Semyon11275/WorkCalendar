@@ -17,33 +17,7 @@ jobs:
         run: |
           $tarVersion = (npm view tar version).Trim()
           $globVersion = (npm view glob version).Trim()
-          if ($tarVersion -notmatch '^8\.\d+\.\d+ install Pillow==12.3.0 pywebview==6.2.1
-      - run: python -c "import webview, clr_loader; assert callable(webview.create_window) and callable(webview.start)"
-      - run: python -m unittest discover -s tests -t .
-      - run: node tests/test_mobile.cjs
-      - run: node tests/test_sync_frontend.cjs
-      - run: node tests/test_release_frontend.cjs
-      - run: npm ci
-        working-directory: android-app
-      - run: npm audit --audit-level=high
-        working-directory: android-app
-      - run: python scripts/sync_web.py
-      - run: npm run sync
-        working-directory: android-app
- -or $globVersion -notmatch '^13\.\d+\.\d+ install Pillow==12.3.0 pywebview==6.2.1
-      - run: python -c "import webview, clr_loader; assert callable(webview.create_window) and callable(webview.start)"
-      - run: python -m unittest discover -s tests -t .
-      - run: node tests/test_mobile.cjs
-      - run: node tests/test_sync_frontend.cjs
-      - run: node tests/test_release_frontend.cjs
-      - run: npm ci
-        working-directory: android-app
-      - run: npm audit --audit-level=high
-        working-directory: android-app
-      - run: python scripts/sync_web.py
-      - run: npm run sync
-        working-directory: android-app
-) { throw "Review tar $tarVersion and glob $globVersion" }
+          if ($tarVersion -notmatch '^8\.\d+\.\d+$' -or $globVersion -notmatch '^13\.\d+\.\d+$') { throw "Review tar $tarVersion and glob $globVersion" }
           npm pkg set "overrides.tar=$tarVersion" "overrides.glob=$globVersion"
           npm update tar glob minimatch cross-spawn semver --package-lock-only --ignore-scripts
           if ($LASTEXITCODE) { throw "Failed to update dependency lock" }
